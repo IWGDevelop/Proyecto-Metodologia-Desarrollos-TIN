@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useMemo, useTransition, useCallback } from 'react'
+import { useState, useMemo, useTransition, useCallback, useRef, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   TrendingUp, Clock, AlertCircle, BarChart3,
   Building2, Layers, MapPin, Target, Tag, ShieldAlert, X,
-  RefreshCw, CalendarCheck, ChevronDown, GitBranch,
+  RefreshCw, CalendarCheck, ChevronDown, GitBranch, Check,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { fetchDatosRawPresidencial } from '@/actions/reporte-presidencial'
@@ -233,13 +233,13 @@ function computar(activos: RowPresidencial[], procesoLabel: (p: string) => strin
 /* ── Filtros state ────────────────────────────────────────────────────────── */
 interface Filtros {
   alcance: string
-  estado: string
+  estados: string[]
   proceso: string
   tipo_solicitud: string
   prioridad: string
   origen: string
 }
-const FILTROS_VACIOS: Filtros = { alcance: '', estado: '', proceso: '', tipo_solicitud: '', prioridad: '', origen: '' }
+const FILTROS_VACIOS: Filtros = { alcance: '', estados: [], proceso: '', tipo_solicitud: '', prioridad: '', origen: '' }
 
 /* ── Sub-componentes UI ───────────────────────────────────────────────────── */
 function KpiCard({ label, valor, sub, icon: Icon, color }: { label: string; valor: string; sub?: string; icon: React.ElementType; color: string }) {
@@ -379,6 +379,92 @@ const ALCANCE_COLOR: Record<string, { badge: string; bar: string }> = {
   IWG: { badge: 'bg-purple-100 text-purple-700 border-purple-300', bar: 'bg-purple-500' },
 }
 
+/** Cantidad de filtros activos (los de selección múltiple cuentan si tienen algún valor) */
+const contarFiltros = (f: Filtros) =>
+  Object.values(f).filter(v => Array.isArray(v) ? v.length > 0 : Boolean(v)).length
+
+/* ── Selector múltiple de estados ─────────────────────────────────────────── */
+function SelectorEstados({ seleccionados, disponibles, label, onChange }: {
+  seleccionados: string[]
+  disponibles: string[]
+  label: (k: string) => string
+  onChange: (v: string[]) => void
+}) {
+  const [abierto, setAbierto] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!abierto) return
+    const cerrar = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setAbierto(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAbierto(false) }
+    document.addEventListener('mousedown', cerrar)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', cerrar); document.removeEventListener('keydown', esc) }
+  }, [abierto])
+
+  const toggle = (k: string) =>
+    onChange(seleccionados.includes(k) ? seleccionados.filter(x => x !== k) : [...seleccionados, k])
+
+  const texto = seleccionados.length === 0
+    ? 'Todos los estados'
+    : seleccionados.length === 1
+      ? label(seleccionados[0])
+      : `${seleccionados.length} estados`
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setAbierto(a => !a)}
+        className={cn(
+          'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-blue-400',
+          seleccionados.length ? 'border-blue-300 bg-blue-50 text-blue-700 font-semibold' : 'border-slate-200 bg-white text-slate-600'
+        )}
+      >
+        {texto}
+        <ChevronDown size={12} className={cn('transition-transform', abierto && 'rotate-180')} />
+      </button>
+      {abierto && (
+        <div className="absolute left-0 z-30 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+          <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5 text-[11px]">
+            <button type="button" onClick={() => onChange(disponibles)} className="font-semibold text-blue-600 hover:underline">
+              Seleccionar todos
+            </button>
+            <button type="button" onClick={() => onChange([])} className="font-semibold text-slate-500 hover:underline">
+              Limpiar
+            </button>
+          </div>
+          <div className="max-h-72 overflow-y-auto">
+            {disponibles.map(k => {
+              const activo = seleccionados.includes(k)
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => toggle(k)}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-slate-50',
+                    activo ? 'font-semibold text-blue-700' : 'text-slate-600'
+                  )}
+                >
+                  <span className={cn(
+                    'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                    activo ? 'border-blue-500 bg-blue-500 text-white' : 'border-slate-300 bg-white'
+                  )}>
+                    {activo && <Check size={11} strokeWidth={3} />}
+                  </span>
+                  <span className={cn('h-2 w-2 shrink-0 rounded-full', ESTADO_BAR[k] ?? 'bg-slate-400')} />
+                  {label(k)}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /* ── Barra de filtros ────────────────────────────────────────────────────── */
 function FiltrosPresidencial({ filtros, onChange, totalFiltrado, totalBase, estadosDisponibles }: {
   filtros: Filtros
@@ -389,7 +475,7 @@ function FiltrosPresidencial({ filtros, onChange, totalFiltrado, totalBase, esta
 }) {
   const procesos = useProcesos()
   const estados = useEstados()
-  const activos = Object.values(filtros).filter(Boolean).length
+  const activos = contarFiltros(filtros)
   const limpiar = () => onChange(FILTROS_VACIOS)
 
   return (
@@ -415,20 +501,13 @@ function FiltrosPresidencial({ filtros, onChange, totalFiltrado, totalBase, esta
 
         <div className="h-6 w-px bg-slate-200" />
 
-        {/* Estado — dinámico con todos los estados existentes */}
-        <select
-          value={filtros.estado}
-          onChange={e => onChange({ ...filtros, estado: e.target.value })}
-          className={cn(
-            'rounded-lg border px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-blue-400',
-            filtros.estado ? 'border-blue-300 bg-blue-50 text-blue-700 font-semibold' : 'border-slate-200 bg-white text-slate-600'
-          )}
-        >
-          <option value="">Todos los estados</option>
-          {estadosDisponibles.map(k => {
-            return <option key={k} value={k}>{estados.label(k)}</option>
-          })}
-        </select>
+        {/* Estado — selección múltiple con todos los estados existentes */}
+        <SelectorEstados
+          seleccionados={filtros.estados}
+          disponibles={estadosDisponibles}
+          label={estados.label}
+          onChange={v => onChange({ ...filtros, estados: v })}
+        />
 
         {/* Proceso */}
         <select
@@ -677,7 +756,7 @@ export default function ReportePresidencialPage() {
   const activos = useMemo(() => {
     return base.filter(r => {
       if (filtros.alcance       && r.alcance           !== filtros.alcance)                    return false
-      if (filtros.estado        && estadoReporte(r.estado) !== filtros.estado)                 return false
+      if (filtros.estados.length && !filtros.estados.includes(estadoReporte(r.estado)))      return false
       if (filtros.proceso       && r.proceso_interno   !== filtros.proceso)                    return false
       if (filtros.tipo_solicitud && r.tipo_solicitud   !== filtros.tipo_solicitud)             return false
       if (filtros.prioridad     && String(r.prioridad) !== filtros.prioridad)                  return false
@@ -710,7 +789,7 @@ export default function ReportePresidencialPage() {
     )
   }
 
-  const hayFiltros = Object.values(filtros).some(Boolean)
+  const hayFiltros = contarFiltros(filtros) > 0
 
   return (
     <div className="space-y-6 p-6">
