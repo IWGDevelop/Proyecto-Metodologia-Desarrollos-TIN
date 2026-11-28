@@ -18,7 +18,7 @@ export const METADATA_TIN_TICKETS: Metadata = {
   title: 'TIN-TICKETS — Interworld Group',
   icons: {
     icon: [
-      { url: '/icons/tin-tickets.svg', type: 'image/svg+xml' },
+      { url: '/icons/tin-tickets.png', type: 'image/png', sizes: '256x256' },
       { url: '/icons/tin-tickets.ico', sizes: '48x48' },
     ],
     apple: '/icons/tin-tickets-apple.png',
