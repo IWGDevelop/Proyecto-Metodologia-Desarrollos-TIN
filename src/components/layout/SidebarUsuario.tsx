@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { ClipboardList, Plus, Bell, User, X, Brain, Ticket, CheckSquare, ArrowLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { InterflowLogo } from '@/components/layout/InterflowLogo'
-import { TinTicketsLogo } from '@/components/layout/TinTicketsLogo'
+import { TinTicketsLogo, TinTicketsLogoIcon } from '@/components/layout/TinTicketsLogo'
 import { esRutaTickets } from '@/components/layout/TinTicketsSplash'
 
 const NAV_ITEMS = [
@@ -74,7 +74,9 @@ export function SidebarUsuario({ mobileOpen, onMobileClose }: Props) {
                     : 'text-slate-300 hover:bg-slate-700 hover:text-white'
               )}
             >
-              <Icon size={18} className="shrink-0" />
+              {esAccesoTickets
+                ? <span className="shrink-0"><TinTicketsLogoIcon px={22} /></span>
+                : <Icon size={18} className="shrink-0" />}
               <span>{label}</span>
             </Link>
           )

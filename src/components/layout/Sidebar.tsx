@@ -324,7 +324,7 @@ export function Sidebar({ mobileOpen, onMobileClose, onCollapsedChange, rol, per
         title={collapsed ? label : undefined}
       >
         <div className="relative shrink-0">
-          <Icon size={18} />
+          {esAccesoTickets ? <TinTicketsLogoIcon px={22} /> : <Icon size={18} />}
           {badge > 0 && collapsed && (
             <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white">
               {badge > 99 ? '99+' : badge}
