@@ -84,8 +84,8 @@ const sumarDias = (iso: string, n: number) => {
 }
 
 /**
- * Zonas en que se desplazó la planeación de una etapa frente a su línea base:
- * entre el inicio original y el actual, y entre el fin original y el actual.
+ * Días que se movió la planeación de una etapa frente a su línea base: entre el fin original
+ * y el actual (o entre los inicios, si solo se movió el inicio).
  */
 function zonasMovimiento(e: EtapaReporte, escala: Escala) {
   const zonas: { x: number; w: number; sentido: keyof typeof MOVIMIENTO; titulo: string }[] = []
@@ -93,8 +93,8 @@ function zonasMovimiento(e: EtapaReporte, escala: Escala) {
     { campo: 'Inicio', antes: e.planInicioOriginal ?? e.planFinOriginal, ahora: e.planInicio ?? e.planFin },
     { campo: 'Fin', antes: e.planFinOriginal ?? e.planInicioOriginal, ahora: e.planFin ?? e.planInicio },
   ]
-  for (const { campo, antes, ahora } of pares) {
-    if (!antes || !ahora || antes === ahora) continue
+  const movidos = pares.filter(p => p.antes && p.ahora && p.antes !== p.ahora)
+  for (const { campo, antes, ahora } of movidos.slice(-1) as { campo: string; antes: string; ahora: string }[]) {
     const adelante = ahora > antes
     // El día de la fecha original queda fuera de la zona en el inicio, y el de la nueva en el fin
     const t = campo === 'Inicio'
@@ -312,39 +312,22 @@ function BarrasEtapas({
           : `${e.label} · ejecutado: ${formatFecha(e.realInicio)} → ${e.enCurso ? 'en curso' : formatFecha(e.realFin)}${e.duracionReal != null ? ` (${e.duracionReal}d)` : ''} · ${icono.label}`
         const desv = esPlan ? null : e.desvFin
         const movida = esPlan && (e.planInicioOriginal !== e.planInicio || e.planFinOriginal !== e.planFin)
-        const original = movida ? tramo(escala, e.planInicioOriginal ?? e.planFinOriginal, e.planFinOriginal ?? e.planInicioOriginal) : null
-        const sentido: keyof typeof MOVIMIENTO = (e.desplazamientoFin ?? 0) < 0 ? 'atras' : 'adelante'
-        // Planeación original (contorno punteado) y zonas desplazadas encima de la barra actual
-        const capasMovimiento = movida && (
-          <>
-            {original && (
-              <div
-                key="original"
-                title={`${e.label} · planeación original: ${formatFecha(e.planInicioOriginal)} → ${formatFecha(e.planFinOriginal)}`}
-                className="pointer-events-auto absolute rounded-[4px]"
-                style={{
-                  left: original.x + 1, width: original.w - 2, top: (alto - BARRA_H) / 2 - 3, height: BARRA_H + 6,
-                  border: `1.5px dashed ${MOVIMIENTO[sentido].borde}`,
-                }}
-              />
-            )}
-            {zonasMovimiento(e, escala).map((z, i) => (
-              <div
-                key={i}
-                title={z.titulo}
-                className="absolute z-[1] rounded-[3px]"
-                style={{ left: z.x, width: z.w, top: (alto - BARRA_H) / 2, height: BARRA_H, ...punteado(z.sentido) }}
-              />
-            ))}
-          </>
-        )
+        // Días que se movió la etapa, punteados por debajo de las barras y sus nombres
+        const capasMovimiento = movida && zonasMovimiento(e, escala).map((z, i) => (
+          <div
+            key={i}
+            title={z.titulo}
+            className="absolute rounded-[3px]"
+            style={{ left: z.x, width: z.w, top: (alto - BARRA_H) / 2, height: BARRA_H, zIndex: 0, ...punteado(z.sentido) }}
+          />
+        ))
 
         // Cerrado es un hito: rombo (planeado) o círculo (ejecutado) con su nombre al lado
         if (esHito) {
           return (
             <div key={e.estado} className="contents">
             {capasMovimiento}
-            <div title={titulo} className="absolute flex items-center gap-1.5" style={{ left: t.x + 4, top: (alto - 12) / 2 }}>
+            <div title={titulo} className="absolute flex items-center gap-1.5" style={{ left: t.x + 4, top: (alto - 12) / 2, zIndex: 2 }}>
               <span
                 className={cn('h-3 w-3 shrink-0', esPlan ? 'rotate-45' : 'rounded-full border-2 border-white shadow-sm')}
                 style={esPlan ? { backgroundColor: color.plan, border: `1.5px solid ${color.borde}` } : { backgroundColor: color.real }}
@@ -363,7 +346,7 @@ function BarrasEtapas({
             title={titulo}
             className="absolute flex items-center justify-center gap-1 overflow-hidden rounded-[4px] px-1.5"
             style={{
-              left: t.x + 1, width: t.w - 2, top: (alto - BARRA_H) / 2, height: BARRA_H,
+              left: t.x + 1, width: t.w - 2, top: (alto - BARRA_H) / 2, height: BARRA_H, zIndex: 2,
               ...(esPlan
                 ? { backgroundColor: color.plan, border: `1px solid ${color.borde}`, color: '#334155' }
                 : { backgroundColor: color.real, color: color.texto }),
@@ -617,14 +600,12 @@ export function GanttPlaneacion({
         </span>
         <span className="flex items-center gap-1.5"><span className="font-semibold text-red-600">+Nd</span> días de retraso al cierre</span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-3 w-8 rounded-[3px]" style={punteado('adelante')} /> Planeación movida hacia adelante
+          <span className="inline-block h-3 w-8 rounded-[3px]" style={punteado('adelante')} /> Días movidos hacia adelante
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-3 w-8 rounded-[3px]" style={punteado('atras')} /> Planeación movida hacia atrás
+          <span className="inline-block h-3 w-8 rounded-[3px]" style={punteado('atras')} /> Días movidos hacia atrás
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block h-3 w-8 rounded-[3px] border-[1.5px] border-dashed border-slate-500" /> Planeación original
-        </span>
+
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-3 w-3 rounded-sm border border-amber-300 bg-amber-400" /> Hoy
         </span>
