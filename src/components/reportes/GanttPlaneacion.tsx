@@ -20,6 +20,7 @@ const HEADER_H = MES_H + DIA_H
 const GROUP_H  = 46
 const CARRIL_H = 34
 const BARRA_H  = 22
+const ZONA_H   = BARRA_H + 10   // días re-planeados: asoman por encima y por debajo de la barra
 const FINDE_W  = 10            // sábados y domingos: columna angosta rayada, sin etiqueta
 const NAVY     = '#0f2a47'
 const DIAS_LETRA = ['D', 'L', 'M', 'X', 'J', 'V', 'S']
@@ -312,13 +313,13 @@ function BarrasEtapas({
           : `${e.label} · ejecutado: ${formatFecha(e.realInicio)} → ${e.enCurso ? 'en curso' : formatFecha(e.realFin)}${e.duracionReal != null ? ` (${e.duracionReal}d)` : ''} · ${icono.label}`
         const desv = esPlan ? null : e.desvFin
         const movida = esPlan && (e.planInicioOriginal !== e.planInicio || e.planFinOriginal !== e.planFin)
-        // Días que se movió la etapa, punteados por debajo de las barras y sus nombres
+        // Días que se movió la etapa, punteados detrás de las barras y sus nombres (más altos para que asomen)
         const capasMovimiento = movida && zonasMovimiento(e, escala).map((z, i) => (
           <div
             key={i}
             title={z.titulo}
             className="absolute rounded-[3px]"
-            style={{ left: z.x, width: z.w, top: (alto - BARRA_H) / 2, height: BARRA_H, zIndex: 0, ...punteado(z.sentido) }}
+            style={{ left: z.x, width: z.w, top: (alto - ZONA_H) / 2, height: ZONA_H, zIndex: 0, ...punteado(z.sentido) }}
           />
         ))
 
