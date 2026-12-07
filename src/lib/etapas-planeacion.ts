@@ -76,3 +76,47 @@ export function calcularEjecucionEtapas(
 
   return resultado
 }
+
+// ── Re-planeación ───────────────────────────────────────────────────────────
+
+export interface CambioPlaneacion {
+  estado: string
+  campo: 'inicio' | 'fin'
+  anterior: string | null
+  nueva: string | null
+}
+
+/** Cambios de fechas entre la planeación guardada y la nueva (solo etapas planeables) */
+export function detectarCambiosPlaneacion(
+  actuales: { estado: string; fecha_inicio: string | null; fecha_fin: string | null }[],
+  nuevas: { estado: string; fecha_inicio: string | null; fecha_fin: string | null }[],
+): CambioPlaneacion[] {
+  const cambios: CambioPlaneacion[] = []
+  for (const etapa of ETAPAS_PLANEACION) {
+    const previa = actuales.find(a => a.estado === etapa.estado)
+    const nueva = nuevas.find(n => n.estado === etapa.estado)
+    if (!nueva) continue
+    for (const campo of ['inicio', 'fin'] as const) {
+      const anterior = previa?.[`fecha_${campo}`] || null
+      const valor = nueva[`fecha_${campo}`] || null
+      if (anterior !== valor) cambios.push({ estado: etapa.estado, campo, anterior, nueva: valor })
+    }
+  }
+  return cambios
+}
+
+/**
+ * Un cambio es re-planeación cuando modifica o borra una fecha que ya estaba definida.
+ * Definir una fecha por primera vez no lo es.
+ */
+export const esReplaneacion = (c: CambioPlaneacion) => c.anterior !== null
+
+/** Días que se movió una fecha (positivo = hacia adelante / más tarde) */
+export function diasMovidos(anterior: string | null, nueva: string | null): number | null {
+  if (!anterior || !nueva) return null
+  return Math.round((new Date(nueva + 'T12:00:00').getTime() - new Date(anterior + 'T12:00:00').getTime()) / 86400000)
+}
+
+export function labelEtapa(estado: string): string {
+  return ETAPAS_PLANEACION.find(e => e.estado === estado)?.label ?? estado
+}

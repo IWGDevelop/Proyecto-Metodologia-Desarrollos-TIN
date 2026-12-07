@@ -14,7 +14,7 @@ import { getPerfilesActivos } from '@/actions/perfiles'
 import { ETAPAS_FECHA, type TipoEtapaFecha } from '@/lib/etapas-fecha'
 import { cn } from '@/lib/utils'
 import type { Perfil } from '@/lib/supabase/types'
-import type { PlaneacionEtapa } from '@/actions/planeacion-etapas'
+import type { PlaneacionEtapa, Replaneacion } from '@/actions/planeacion-etapas'
 import type { EjecucionEtapa } from '@/lib/etapas-planeacion'
 import { FechasPlaneacion } from './FechasPlaneacion'
 
@@ -23,6 +23,7 @@ interface Props {
   fechasActuales: FechasEntrega
   responsablesActuales: ResponsablesFechas
   planeacion: PlaneacionEtapa[]
+  replaneaciones: Replaneacion[]
   ejecucion: Record<string, EjecucionEtapa>
   historial: HistorialFecha[]
 }
@@ -108,7 +109,7 @@ function Seccion({
 }
 
 export function TabFechas({
-  requerimientoId, fechasActuales, responsablesActuales, planeacion, ejecucion, historial,
+  requerimientoId, fechasActuales, responsablesActuales, planeacion, replaneaciones, ejecucion, historial,
 }: Props) {
   const [vista, setVista] = useState<'compromisos' | 'planeacion'>('compromisos')
   const [fechas, setFechas] = useState<FechasEntrega>(fechasActuales)
@@ -167,7 +168,7 @@ export function TabFechas({
       </div>
 
       {vista === 'planeacion' ? (
-        <FechasPlaneacion requerimientoId={requerimientoId} planeacion={planeacion} ejecucion={ejecucion} />
+        <FechasPlaneacion requerimientoId={requerimientoId} planeacion={planeacion} replaneaciones={replaneaciones} ejecucion={ejecucion} />
       ) : (
       <>
       <p className="flex items-center gap-1.5 text-xs text-slate-500">

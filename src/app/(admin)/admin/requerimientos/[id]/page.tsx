@@ -33,7 +33,7 @@ import { getHistorialCompleto } from '@/actions/historial-detallado'
 import { getTareasConsolidadasRequerimiento } from '@/actions/pendientes-requerimiento'
 import { getHijosRequerimiento, getEtiquetaJerarquica } from '@/actions/asociaciones'
 import { getHistorialFechas, getResponsablesFechas } from '@/actions/fechas-entrega'
-import { getPlaneacionEtapas } from '@/actions/planeacion-etapas'
+import { getPlaneacionEtapas, getReplaneaciones } from '@/actions/planeacion-etapas'
 import { calcularEjecucionEtapas } from '@/lib/etapas-planeacion'
 import { CambiarEstadoBtn } from '@/components/requerimientos/CambiarEstadoBtn'
 import { AsignarPrioridadBtn } from '@/components/requerimientos/AsignarPrioridadBtn'
@@ -54,7 +54,7 @@ export default async function AdminRequerimientoDetailPage({ params }: Props) {
   const { id } = await params
   const supabase = createAdminClient()
 
-  const [{ data: req, error }, { data: historial }, tareas, desarrolladores, perfilesDisponibles, perfilAdmin, hijosReq, etiquetaJerarquica, historialFechas, eventosActividad, tareasConsolidadas, responsablesFechas, planeacionEtapas, ticketsSoporteTodos] = await Promise.all([
+  const [{ data: req, error }, { data: historial }, tareas, desarrolladores, perfilesDisponibles, perfilAdmin, hijosReq, etiquetaJerarquica, historialFechas, eventosActividad, tareasConsolidadas, responsablesFechas, planeacionEtapas, ticketsSoporteTodos, replaneaciones] = await Promise.all([
     (supabase as any).from('requerimientos').select('*, lote:lotes(id, numero, nombre, cerrado)').eq('id', id).single(),
     (supabase as any).from('historial_estados').select('*')
       .eq('requerimiento_id', id).order('created_at', { ascending: false }),
@@ -70,6 +70,7 @@ export default async function AdminRequerimientoDetailPage({ params }: Props) {
     getResponsablesFechas(id),
     getPlaneacionEtapas(id),
     ticketsDeRequerimiento(supabase, id),
+    getReplaneaciones(id),
   ])
 
   if (error || !req) notFound()
@@ -509,6 +510,7 @@ export default async function AdminRequerimientoDetailPage({ params }: Props) {
             }}
             responsablesActuales={responsablesFechas}
             planeacion={planeacionEtapas}
+            replaneaciones={replaneaciones}
             ejecucion={calcularEjecucionEtapas(historial ?? [])}
             historial={historialFechas}
           />

@@ -4,13 +4,34 @@ import { exigirAccesoAdmin } from '@/lib/supabase/guards'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { ETAPAS_PLANEACION, tipoFechaPlaneacion } from '@/lib/etapas-planeacion'
+import {
+  ETAPAS_PLANEACION, tipoFechaPlaneacion, detectarCambiosPlaneacion, esReplaneacion,
+  type CambioPlaneacion,
+} from '@/lib/etapas-planeacion'
 
 export interface PlaneacionEtapa {
   estado: string
   fecha_inicio: string | null
   fecha_fin: string | null
 }
+
+/** Justificación y penalización que se exigen al mover fechas ya planeadas */
+export interface DatosReplaneacion {
+  justificacion: string
+  penalizacion_dias: number
+  penalizacion_cop: number
+}
+
+export interface Replaneacion extends DatosReplaneacion {
+  id: string
+  requerimiento_id: string
+  cambios: CambioPlaneacion[]
+  usuario: string | null
+  created_at: string
+}
+
+const AVISO_MIGRACION =
+  'Falta ejecutar la migración supabase/migration_replaneaciones.sql en Supabase para registrar la justificación del cambio'
 
 export async function getPlaneacionEtapas(reqId: string): Promise<PlaneacionEtapa[]> {
   await exigirAccesoAdmin()
@@ -22,10 +43,23 @@ export async function getPlaneacionEtapas(reqId: string): Promise<PlaneacionEtap
   return data ?? []
 }
 
+export async function getReplaneaciones(reqId: string): Promise<Replaneacion[]> {
+  await exigirAccesoAdmin()
+  const supabase = createAdminClient()
+  const { data, error } = await (supabase as any)
+    .from('replaneaciones')
+    .select('*')
+    .eq('requerimiento_id', reqId)
+    .order('created_at', { ascending: false })
+  if (error) return []
+  return data ?? []
+}
+
 export async function guardarPlaneacionEtapas(
   reqId: string,
   planeacion: PlaneacionEtapa[],
-): Promise<{ ok: boolean; error?: string }> {
+  replaneacion?: DatosReplaneacion,
+): Promise<{ ok: boolean; error?: string; requiereJustificacion?: boolean }> {
   await exigirAccesoAdmin()
   try {
     const etapasValidas = new Set(ETAPAS_PLANEACION.map(e => e.estado))
@@ -41,16 +75,21 @@ export async function guardarPlaneacionEtapas(
     const actuales = await getPlaneacionEtapas(reqId)
 
     // Detectar cambios para dejar trazabilidad de la re-planeación
-    const cambios: { tipo_fecha: string; anterior: string | null; nueva: string | null }[] = []
-    for (const p of filas) {
-      const previa = actuales.find(a => a.estado === p.estado)
-      for (const campo of ['inicio', 'fin'] as const) {
-        const anterior = previa?.[`fecha_${campo}`] ?? null
-        const nueva = p[`fecha_${campo}`] ?? null
-        if (anterior !== nueva) cambios.push({ tipo_fecha: tipoFechaPlaneacion(campo, p.estado), anterior, nueva })
-      }
-    }
+    const cambios = detectarCambiosPlaneacion(actuales, filas)
     if (cambios.length === 0) return { ok: true }
+
+    // Mover o borrar fechas ya planeadas exige justificación y penalización
+    const movidos = cambios.filter(esReplaneacion)
+    if (movidos.length > 0) {
+      const justificacion = replaneacion?.justificacion?.trim() ?? ''
+      if (!justificacion) {
+        return { ok: false, requiereJustificacion: true, error: 'Debes justificar el cambio de fechas de planeación' }
+      }
+      const dias = Number(replaneacion?.penalizacion_dias)
+      const cop = Number(replaneacion?.penalizacion_cop)
+      if (!Number.isInteger(dias) || dias < 0) return { ok: false, error: 'Los días de penalización deben ser un número entero mayor o igual a 0' }
+      if (!Number.isFinite(cop) || cop < 0) return { ok: false, error: 'El valor de la penalización debe ser mayor o igual a 0' }
+    }
 
     let userName = 'Sistema'
     try {
@@ -58,6 +97,28 @@ export async function guardarPlaneacionEtapas(
       const { data: { user } } = await clientUser.auth.getUser()
       userName = user?.email ?? 'Sistema'
     } catch { /* no session in server action */ }
+
+    // Primero la re-planeación: si no se puede registrar, no se cambian las fechas
+    let replaneacionId: string | null = null
+    if (movidos.length > 0) {
+      const { data: rep, error: errRep } = await (supabase as any)
+        .from('replaneaciones')
+        .insert({
+          requerimiento_id:  reqId,
+          justificacion:     replaneacion!.justificacion.trim(),
+          penalizacion_dias: Number(replaneacion!.penalizacion_dias),
+          penalizacion_cop:  Number(replaneacion!.penalizacion_cop),
+          cambios:           movidos,
+          usuario:           userName,
+        })
+        .select('id')
+        .single()
+      if (errRep) {
+        const faltaTabla = errRep.message?.includes('replaneaciones')
+        return { ok: false, error: faltaTabla ? AVISO_MIGRACION : errRep.message }
+      }
+      replaneacionId = rep.id
+    }
 
     const { error: errUpsert } = await (supabase as any)
       .from('planeacion_etapas')
@@ -72,13 +133,16 @@ export async function guardarPlaneacionEtapas(
         })),
         { onConflict: 'requerimiento_id,estado' },
       )
-    if (errUpsert) return { ok: false, error: errUpsert.message }
+    if (errUpsert) {
+      if (replaneacionId) await (supabase as any).from('replaneaciones').delete().eq('id', replaneacionId)
+      return { ok: false, error: errUpsert.message }
+    }
 
     const { error: errHist } = await (supabase as any)
       .from('historial_fechas')
       .insert(cambios.map(c => ({
         requerimiento_id: reqId,
-        tipo_fecha:       c.tipo_fecha,
+        tipo_fecha:       tipoFechaPlaneacion(c.campo, c.estado),
         fecha_anterior:   c.anterior,
         fecha_nueva:      c.nueva,
         usuario:          userName,
@@ -86,6 +150,7 @@ export async function guardarPlaneacionEtapas(
     if (errHist) return { ok: false, error: `Error al guardar historial: ${errHist.message}` }
 
     revalidatePath(`/admin/requerimientos/${reqId}`)
+    revalidatePath('/admin/reporte-planeacion')
     return { ok: true }
   } catch (e: any) {
     return { ok: false, error: e.message }

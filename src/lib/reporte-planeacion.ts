@@ -1,4 +1,4 @@
-import { ETAPAS_PLANEACION, calcularEjecucionEtapas } from '@/lib/etapas-planeacion'
+import { ETAPAS_PLANEACION, calcularEjecucionEtapas, diasMovidos, type CambioPlaneacion } from '@/lib/etapas-planeacion'
 import { computeEtiquetaJerarquica } from '@/lib/constants'
 
 // Cálculo del Reporte de Planeación (plan vs. ejecución por etapa).
@@ -21,6 +21,11 @@ export interface EtapaReporte {
   label: string
   planInicio: string | null
   planFin: string | null
+  /** Primera planeación registrada (línea base); igual a la actual si nunca se movió */
+  planInicioOriginal: string | null
+  planFinOriginal: string | null
+  /** Días que se movió el fin planeado frente a la línea base (positivo = hacia adelante) */
+  desplazamientoFin: number | null
   realInicio: string | null
   realFin: string | null
   enCurso: boolean
@@ -53,6 +58,22 @@ export interface RequerimientoPlaneacion {
   inicioDesarrollo: string | null
   desarrolladores: { id: string; nombre: string }[]
   etapas: EtapaReporte[]
+  /** Cambios justificados de fechas de planeación, del más reciente al más antiguo */
+  replaneaciones: ReplaneacionReporte[]
+  penalizacionDias: number
+  penalizacionCop: number
+  /** Días que se movió la fecha final planeada del requerimiento (positivo = hacia adelante) */
+  desplazamiento: number | null
+}
+
+export interface ReplaneacionReporte {
+  id: string
+  fecha: string
+  usuario: string | null
+  justificacion: string
+  penalizacion_dias: number
+  penalizacion_cop: number
+  cambios: CambioPlaneacion[]
 }
 
 const ESTADOS_EXCLUIDOS = ['DESISTIDO', 'NO_VIABLE']
@@ -97,11 +118,23 @@ export async function calcularReportePlaneacion(supabase: unknown): Promise<Requ
   const ids = [...incluidos]
   if (ids.length === 0) return []
 
-  const [{ data: historial }, { data: asignaciones }] = await Promise.all([
+  const [{ data: historial }, { data: asignaciones }, { data: histPlan }, { data: replans }] = await Promise.all([
     (supabase as any)
       .from('historial_estados')
       .select('requerimiento_id, estado_nuevo, created_at')
       .in('requerimiento_id', ids),
+    (supabase as any)
+      .from('historial_fechas')
+      .select('requerimiento_id, tipo_fecha, fecha_anterior, fecha_nueva, created_at')
+      .in('requerimiento_id', ids)
+      .like('tipo_fecha', 'plan_%')
+      .order('created_at', { ascending: true }),
+    // Si la migración de re-planeaciones no se ha ejecutado, data llega null y se ignora
+    (supabase as any)
+      .from('replaneaciones')
+      .select('id, requerimiento_id, justificacion, penalizacion_dias, penalizacion_cop, cambios, usuario, created_at')
+      .in('requerimiento_id', ids)
+      .order('created_at', { ascending: false }),
     (supabase as any)
       .from('requerimiento_desarrolladores')
       .select('requerimiento_id, perfil:perfil_id(id, nombre_completo, email)')
@@ -113,6 +146,32 @@ export async function calcularReportePlaneacion(supabase: unknown): Promise<Requ
     const lista = devsPorReq.get(a.requerimiento_id) ?? []
     lista.push({ id: a.perfil.id, nombre: a.perfil.nombre_completo ?? a.perfil.email })
     devsPorReq.set(a.requerimiento_id, lista)
+  }
+
+  // Línea base: la primera fecha registrada de cada campo planeado
+  const lineaBase = new Map<string, string | null>()
+  for (const h of histPlan ?? []) {
+    const clave = `${h.requerimiento_id}|${h.tipo_fecha}`
+    if (!lineaBase.has(clave)) lineaBase.set(clave, h.fecha_anterior ?? h.fecha_nueva ?? null)
+  }
+  const original = (reqId: string, campo: 'inicio' | 'fin', estado: string, actual: string | null) => {
+    const clave = `${reqId}|plan_${campo}:${estado}`
+    return lineaBase.has(clave) ? lineaBase.get(clave) ?? actual : actual
+  }
+
+  const replanPorReq = new Map<string, ReplaneacionReporte[]>()
+  for (const r of replans ?? []) {
+    const lista = replanPorReq.get(r.requerimiento_id) ?? []
+    lista.push({
+      id: r.id,
+      fecha: r.created_at,
+      usuario: r.usuario ?? null,
+      justificacion: r.justificacion,
+      penalizacion_dias: Number(r.penalizacion_dias ?? 0),
+      penalizacion_cop: Number(r.penalizacion_cop ?? 0),
+      cambios: r.cambios ?? [],
+    })
+    replanPorReq.set(r.requerimiento_id, lista)
   }
 
   const hoy = new Date().toISOString().slice(0, 10)
@@ -143,11 +202,16 @@ export async function calcularReportePlaneacion(supabase: unknown): Promise<Requ
       else if (i < ultimaAlcanzada) cumplimiento = 'OMITIDA'
       else cumplimiento = (planInicio ?? planFin)! < hoy ? 'INICIO_ATRASADO' : 'PENDIENTE'
 
+      const planInicioOriginal = original(req.id, 'inicio', etapa.estado, planInicio)
+      const planFinOriginal = original(req.id, 'fin', etapa.estado, planFin)
       return {
         estado: etapa.estado,
         label: etapa.label,
         planInicio,
         planFin,
+        planInicioOriginal,
+        planFinOriginal,
+        desplazamientoFin: diasMovidos(planFinOriginal ?? planInicioOriginal, planFin ?? planInicio),
         realInicio,
         realFin: enCurso ? null : realFin,
         enCurso,
@@ -161,6 +225,11 @@ export async function calcularReportePlaneacion(supabase: unknown): Promise<Requ
     })
 
     const parentId: string | null = req.parent_id && incluidos.has(req.parent_id) ? req.parent_id : null
+    const replaneaciones = replanPorReq.get(req.id) ?? []
+    // Desplazamiento del proyecto: última fecha planeada actual vs. la de la línea base
+    const maxFecha = (xs: (string | null)[]) => xs.filter((d): d is string => !!d).sort().pop() ?? null
+    const finActual = maxFecha(etapas.flatMap(e => [e.planInicio, e.planFin]))
+    const finOriginal = maxFecha(etapas.flatMap(e => [e.planInicioOriginal, e.planFinOriginal]))
     return {
       id: req.id,
       numero: req.numero ?? null,
@@ -177,6 +246,10 @@ export async function calcularReportePlaneacion(supabase: unknown): Promise<Requ
       inicioDesarrollo: etapas.find(e => e.estado === 'EN_DESARROLLO')?.planInicio ?? null,
       desarrolladores: devsPorReq.get(req.id) ?? [],
       etapas,
+      replaneaciones,
+      penalizacionDias: replaneaciones.reduce((s, r) => s + r.penalizacion_dias, 0),
+      penalizacionCop: replaneaciones.reduce((s, r) => s + r.penalizacion_cop, 0),
+      desplazamiento: diasMovidos(finOriginal, finActual),
     }
   })
 

@@ -1,16 +1,17 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Download, Search, CalendarRange, Filter, UserCog, ChevronDown, X } from 'lucide-react'
+import { Download, Search, CalendarRange, Filter, UserCog, ChevronDown, X, History, ArrowRight } from 'lucide-react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { cn } from '@/lib/utils'
+import { cn, formatCOP } from '@/lib/utils'
 import { exportarReporte } from '@/lib/exportar'
 import { PRIORIDADES } from '@/lib/constants'
 import { useEstados } from '@/context/EstadosContext'
 import { useProcesos } from '@/context/ProcesosContext'
-import { ETAPAS_PLANEACION } from '@/lib/etapas-planeacion'
+import { ETAPAS_PLANEACION, diasMovidos, labelEtapa, type CambioPlaneacion } from '@/lib/etapas-planeacion'
 import { GanttPlaneacion, ICONO_CUMPLIMIENTO } from './GanttPlaneacion'
 import type { CumplimientoEtapa, RequerimientoPlaneacion } from '@/actions/reporte-planeacion'
 
@@ -115,6 +116,7 @@ export function ReportePlaneacion({ datos }: Props) {
   const [busqueda, setBusqueda] = useState('')
   const [proceso, setProceso] = useState('')
   const [soloAlertas, setSoloAlertas] = useState(false)
+  const [soloReplaneados, setSoloReplaneados] = useState(false)
   const [criticidad, setCriticidad] = useState('')
   const [estadosFiltro, setEstadosFiltro] = useState<Set<string>>(new Set())
   const [devsFiltro, setDevsFiltro] = useState<Set<string>>(new Set())
@@ -123,9 +125,9 @@ export function ReportePlaneacion({ datos }: Props) {
   const [periodoHasta, setPeriodoHasta] = useState('')
 
   const periodoActivo = !!(periodoDesde || periodoHasta)
-  const hayFiltros = !!(busqueda || proceso || criticidad || soloAlertas || estadosFiltro.size || devsFiltro.size || periodoActivo)
+  const hayFiltros = !!(busqueda || proceso || criticidad || soloAlertas || soloReplaneados || estadosFiltro.size || devsFiltro.size || periodoActivo)
   const limpiarFiltros = () => {
-    setBusqueda(''); setProceso(''); setCriticidad(''); setSoloAlertas(false)
+    setBusqueda(''); setProceso(''); setCriticidad(''); setSoloAlertas(false); setSoloReplaneados(false)
     setEstadosFiltro(new Set()); setDevsFiltro(new Set())
     setFasePeriodo('AMBAS'); setPeriodoDesde(''); setPeriodoHasta('')
   }
@@ -163,7 +165,8 @@ export function ReportePlaneacion({ datos }: Props) {
       (estadosFiltro.size === 0 || estadosFiltro.has(r.estado)) &&
       coincideDesarrollador(r) &&
       enPeriodo(r) &&
-      (!soloAlertas || r.etapas.some(e => CON_ALERTA.includes(e.cumplimiento)))
+      (!soloAlertas || r.etapas.some(e => CON_ALERTA.includes(e.cumplimiento))) &&
+      (!soloReplaneados || r.replaneaciones.length > 0 || (r.desplazamiento ?? 0) !== 0)
     )
     // En el Gantt se conservan los ancestros de cada coincidencia para no romper la jerarquía
     const porId = new Map(datos.map(r => [r.id, r]))
@@ -178,13 +181,22 @@ export function ReportePlaneacion({ datos }: Props) {
       filtrados: coinciden.filter(r => r.tienePlan),
       visibles: datos.filter(r => mostrar.has(r.id)),
     }
-  }, [datos, busqueda, proceso, criticidad, estadosFiltro, devsFiltro, fasePeriodo, periodoDesde, periodoHasta, soloAlertas]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [datos, busqueda, proceso, criticidad, estadosFiltro, devsFiltro, fasePeriodo, periodoDesde, periodoHasta, soloAlertas, soloReplaneados]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const etapasPlaneadas = filtrados.flatMap(r => r.etapas.filter(e => e.cumplimiento !== 'SIN_PLAN'))
   const terminadas = etapasPlaneadas.filter(e => e.cumplimiento === 'A_TIEMPO' || e.cumplimiento === 'RETRASADA')
   const aTiempo = terminadas.filter(e => e.cumplimiento === 'A_TIEMPO').length
   const conAlerta = etapasPlaneadas.filter(e => CON_ALERTA.includes(e.cumplimiento)).length
   const desvPromFin = promedio(terminadas.map(e => e.desvFin).filter((d): d is number => d !== null))
+
+  // Re-planeaciones de los requerimientos filtrados, de la más reciente a la más antigua
+  const replaneaciones = filtrados
+    .flatMap(r => r.replaneaciones.map(rp => ({ req: r, rp })))
+    .sort((a, b) => b.rp.fecha.localeCompare(a.rp.fecha))
+  const penDias = replaneaciones.reduce((s, x) => s + x.rp.penalizacion_dias, 0)
+  const penCop = replaneaciones.reduce((s, x) => s + x.rp.penalizacion_cop, 0)
+  const movidosAdelante = filtrados.filter(r => (r.desplazamiento ?? 0) > 0).length
+  const movidosAtras = filtrados.filter(r => (r.desplazamiento ?? 0) < 0).length
 
   const resumenEtapas = ETAPAS_PLANEACION.map(etapa => {
     const filas = filtrados.map(r => r.etapas.find(e => e.estado === etapa.estado)!).filter(e => e.cumplimiento !== 'SIN_PLAN')
@@ -214,8 +226,11 @@ export function ReportePlaneacion({ datos }: Props) {
       { titulo: 'Inicio Desarrollo planeado', ancho: 18, render: ({ req }) => req.inicioDesarrollo ?? '' },
       { titulo: 'Estado actual',    ancho: 24, render: ({ req }) => getEstadoCfg(req.estado).label },
       { titulo: 'Etapa',            ancho: 28, render: ({ e }) => e.label },
+      { titulo: 'Inicio planeado original', ancho: 15, render: ({ e }) => e.planInicioOriginal ?? '' },
+      { titulo: 'Fin planeado original',    ancho: 15, render: ({ e }) => e.planFinOriginal ?? '' },
       { titulo: 'Inicio planeado',  ancho: 15, render: ({ e }) => e.planInicio ?? '' },
       { titulo: 'Fin planeado',     ancho: 15, render: ({ e }) => e.planFin ?? '' },
+      { titulo: 'Fin re-planeado (d)', ancho: 14, render: ({ e }) => e.desplazamientoFin ?? '' },
       { titulo: 'Inicio real',      ancho: 15, render: ({ e }) => e.realInicio ?? '' },
       { titulo: 'Fin real',         ancho: 15, render: ({ e }) => e.enCurso ? 'En curso' : e.realFin ?? '' },
       { titulo: 'Desv. inicio (d)', ancho: 14, render: ({ e }) => e.desvInicio ?? '' },
@@ -224,6 +239,25 @@ export function ReportePlaneacion({ datos }: Props) {
       { titulo: 'Duración real (d)', ancho: 16, render: ({ e }) => e.duracionReal ?? '' },
       { titulo: 'Ingresos a la etapa', ancho: 16, render: ({ e }) => e.veces },
       { titulo: 'Cumplimiento',     ancho: 18, render: ({ e }) => ICONO_CUMPLIMIENTO[e.cumplimiento as CumplimientoEtapa].label },
+      { titulo: 'Re-planeaciones del req.', ancho: 14, render: ({ req }) => req.replaneaciones.length },
+      { titulo: 'Penalización días (req.)', ancho: 14, render: ({ req }) => req.penalizacionDias },
+      { titulo: 'Penalización COP (req.)',  ancho: 16, render: ({ req }) => req.penalizacionCop },
+    ])
+  }
+
+  const exportarReplaneaciones = () => {
+    exportarReporte('Replaneaciones', replaneaciones, [
+      { titulo: 'Fecha',          ancho: 18, render: ({ rp }) => new Date(rp.fecha).toLocaleString('es-CO') },
+      { titulo: 'N°',             ancho: 8,  render: ({ req }) => req.numero ?? '' },
+      { titulo: 'Requerimiento',  ancho: 45, render: ({ req }) => req.nombre },
+      { titulo: 'Usuario',        ancho: 28, render: ({ rp }) => rp.usuario ?? '' },
+      { titulo: 'Justificación',  ancho: 60, render: ({ rp }) => rp.justificacion },
+      { titulo: 'Cambios',        ancho: 70, render: ({ rp }) => rp.cambios.map((c: CambioPlaneacion) => {
+        const d = diasMovidos(c.anterior, c.nueva)
+        return `${c.campo === 'inicio' ? 'Inicio' : 'Fin'} de ${labelEtapa(c.estado)}: ${c.anterior ?? '—'} → ${c.nueva ?? '—'}${d ? ` (${d > 0 ? '+' : ''}${d}d)` : ''}`
+      }).join('; ') },
+      { titulo: 'Penalización días', ancho: 14, render: ({ rp }) => rp.penalizacion_dias },
+      { titulo: 'Penalización COP',  ancho: 16, render: ({ rp }) => rp.penalizacion_cop },
     ])
   }
 
@@ -269,6 +303,10 @@ export function ReportePlaneacion({ datos }: Props) {
         <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
           <input type="checkbox" checked={soloAlertas} onChange={e => setSoloAlertas(e.target.checked)} />
           Solo con alertas
+        </label>
+        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+          <input type="checkbox" checked={soloReplaneados} onChange={e => setSoloReplaneados(e.target.checked)} />
+          Solo re-planeados
         </label>
         <Button variant="outline" size="sm" onClick={exportar} className="gap-1.5 text-xs">
           <Download size={13} /> Exportar Excel
@@ -345,7 +383,7 @@ export function ReportePlaneacion({ datos }: Props) {
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-7">
         <Kpi label="Requerimientos planeados" valor={filtrados.length} />
         <Kpi label="Etapas terminadas" valor={terminadas.length} detalle={`de ${etapasPlaneadas.length} planeadas`} />
         <Kpi
@@ -355,6 +393,18 @@ export function ReportePlaneacion({ datos }: Props) {
         />
         <Kpi label="Etapas con alerta" valor={conAlerta} detalle="retrasadas, vencidas o sin iniciar" tono={conAlerta > 0 ? 'alerta' : undefined} />
         <Kpi label="Desviación prom. de fin" valor={formatDesv(desvPromFin)} detalle="en etapas terminadas" tono={(desvPromFin ?? 0) > 0 ? 'alerta' : undefined} />
+        <Kpi
+          label="Re-planeaciones"
+          valor={replaneaciones.length}
+          detalle={`${movidosAdelante} movidos adelante · ${movidosAtras} atrás`}
+          tono={movidosAdelante > 0 ? 'alerta' : undefined}
+        />
+        <Kpi
+          label="Penalización por re-planear"
+          valor={formatCOP(penCop)}
+          detalle={`${penDias} día${penDias !== 1 ? 's' : ''} de penalización`}
+          tono={penCop > 0 || penDias > 0 ? 'alerta' : undefined}
+        />
       </div>
 
       {/* Gantt planeado vs. ejecutado */}
@@ -401,6 +451,90 @@ export function ReportePlaneacion({ datos }: Props) {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Re-planeaciones y penalizaciones */}
+      <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3">
+          <History size={15} className="text-slate-400" />
+          <div className="flex-1">
+            <h2 className="text-sm font-bold text-slate-800">Re-planeaciones y penalizaciones</h2>
+            <p className="text-xs text-slate-500">
+              Cambios de fechas planeadas con su justificación · <span className="font-semibold text-red-600">rojo</span> = movido hacia adelante,{' '}
+              <span className="font-semibold text-emerald-600">verde</span> = hacia atrás
+            </p>
+          </div>
+          {replaneaciones.length > 0 && (
+            <>
+              <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-600">
+                {penDias} día{penDias !== 1 ? 's' : ''} · {formatCOP(penCop)}
+              </span>
+              <Button variant="outline" size="sm" onClick={exportarReplaneaciones} className="gap-1.5 text-xs">
+                <Download size={13} /> Exportar
+              </Button>
+            </>
+          )}
+        </div>
+        {replaneaciones.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-slate-400">No hay re-planeaciones registradas para los filtros aplicados</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  <th className="px-4 py-2.5">Fecha</th>
+                  <th className="px-3 py-2.5">Requerimiento</th>
+                  <th className="px-3 py-2.5">Justificación</th>
+                  <th className="px-3 py-2.5">Fechas movidas</th>
+                  <th className="px-3 py-2.5 text-right">Días</th>
+                  <th className="px-3 py-2.5 text-right">Valor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-50 align-top">
+                {replaneaciones.map(({ req, rp }) => (
+                  <tr key={rp.id}>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">
+                      {new Date(rp.fecha).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      {rp.usuario && <p className="text-[10px] text-slate-400">{rp.usuario}</p>}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <Link href={`/admin/requerimientos/${req.id}`} className="text-xs font-semibold text-slate-700 hover:text-blue-600">
+                        {req.numero && <span className="mr-1 font-mono text-[10px] text-slate-400">#{req.numero}</span>}
+                        {req.nombre}
+                      </Link>
+                    </td>
+                    <td className="max-w-xs whitespace-pre-wrap px-3 py-2.5 text-xs text-slate-600">{rp.justificacion}</td>
+                    <td className="px-3 py-2.5">
+                      <ul className="space-y-0.5">
+                        {rp.cambios.map((c, i) => {
+                          const d = diasMovidos(c.anterior, c.nueva)
+                          return (
+                            <li key={i} className="flex flex-wrap items-center gap-1 text-[11px] text-slate-600">
+                              <span className="text-slate-500">{c.campo === 'inicio' ? 'Inicio' : 'Fin'} {labelEtapa(c.estado)}:</span>
+                              <span>{c.anterior ?? '—'}</span>
+                              <ArrowRight size={10} className="text-slate-400" />
+                              <span>{c.nueva ?? '—'}</span>
+                              {d !== null && d !== 0 && (
+                                <span className={cn(
+                                  'rounded border border-dashed px-1 text-[10px] font-bold',
+                                  d > 0 ? 'border-red-400 bg-red-50 text-red-600' : 'border-emerald-400 bg-emerald-50 text-emerald-700'
+                                )}>
+                                  {d > 0 ? `+${d}d` : `${d}d`}
+                                </span>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-xs font-semibold tabular-nums text-red-600">{rp.penalizacion_dias}d</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold tabular-nums text-red-600">{formatCOP(rp.penalizacion_cop)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )

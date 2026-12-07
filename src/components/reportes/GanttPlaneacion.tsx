@@ -3,9 +3,9 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import {
-  ChevronDown, ChevronRight, ZoomIn, ZoomOut, ChevronsDownUp, ChevronsUpDown, Rows2, ListTree, CornerDownRight, UserCog,
+  ChevronDown, ChevronRight, ZoomIn, ZoomOut, ChevronsDownUp, ChevronsUpDown, Rows2, ListTree, CornerDownRight, UserCog, History,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, formatCOP } from '@/lib/utils'
 import { PRIORIDADES } from '@/lib/constants'
 import { useEstados } from '@/context/EstadosContext'
 import { ETAPAS_PLANEACION } from '@/lib/etapas-planeacion'
@@ -26,6 +26,18 @@ const DIAS_LETRA = ['D', 'L', 'M', 'X', 'J', 'V', 'S']
 const TEXTURA_EN_CURSO =
   'linear-gradient(135deg, rgba(255,255,255,.35) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.35) 50%, rgba(255,255,255,.35) 75%, transparent 75%)'
 const RAYADO_FINDE = 'repeating-linear-gradient(135deg, #f1f5f9 0 3px, #e2e8f0 3px 5px)'
+
+// Re-planeación: lo que la planeación se movió hacia adelante (rojo) o hacia atrás (verde), punteado
+const MOVIMIENTO = {
+  adelante: { borde: '#dc2626', fondo: 'rgba(254,226,226,.55)', punto: '#dc2626' },
+  atras:    { borde: '#059669', fondo: 'rgba(209,250,229,.55)', punto: '#059669' },
+}
+const punteado = (sentido: keyof typeof MOVIMIENTO) => ({
+  backgroundColor: MOVIMIENTO[sentido].fondo,
+  backgroundImage: `radial-gradient(circle, ${MOVIMIENTO[sentido].punto} 1.1px, transparent 1.4px)`,
+  backgroundSize: '5px 5px',
+  border: `1.5px dashed ${MOVIMIENTO[sentido].borde}`,
+})
 
 /** Color fijo por etapa: tono claro = planeado, tono sólido = ejecutado (texto = tinta legible sobre el sólido) */
 export const COLOR_ETAPA: Record<string, { plan: string; borde: string; real: string; texto: string }> = {
@@ -64,6 +76,39 @@ function formatFecha(s: string | null) {
 
 function formatDesv(d: number) {
   return d > 0 ? `+${d}d` : `${d}d`
+}
+
+const sumarDias = (iso: string, n: number) => {
+  const d = toD(iso)
+  return isoLocal(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n))
+}
+
+/**
+ * Zonas en que se desplazó la planeación de una etapa frente a su línea base:
+ * entre el inicio original y el actual, y entre el fin original y el actual.
+ */
+function zonasMovimiento(e: EtapaReporte, escala: Escala) {
+  const zonas: { x: number; w: number; sentido: keyof typeof MOVIMIENTO; titulo: string }[] = []
+  const pares = [
+    { campo: 'Inicio', antes: e.planInicioOriginal ?? e.planFinOriginal, ahora: e.planInicio ?? e.planFin },
+    { campo: 'Fin', antes: e.planFinOriginal ?? e.planInicioOriginal, ahora: e.planFin ?? e.planInicio },
+  ]
+  for (const { campo, antes, ahora } of pares) {
+    if (!antes || !ahora || antes === ahora) continue
+    const adelante = ahora > antes
+    // El día de la fecha original queda fuera de la zona en el inicio, y el de la nueva en el fin
+    const t = campo === 'Inicio'
+      ? tramo(escala, adelante ? antes : ahora, sumarDias(adelante ? ahora : antes, -1))
+      : tramo(escala, sumarDias(adelante ? antes : ahora, 1), adelante ? ahora : antes)
+    if (!t) continue
+    const dias = Math.round((toD(ahora).getTime() - toD(antes).getTime()) / 86400000)
+    zonas.push({
+      ...t,
+      sentido: adelante ? 'adelante' : 'atras',
+      titulo: `${e.label} · ${campo} re-planeado: ${formatFecha(antes)} → ${formatFecha(ahora)} (${formatDesv(dias)})`,
+    })
+  }
+  return zonas
 }
 
 interface Dia { iso: string; fecha: Date; x: number; w: number; finde: boolean }
@@ -266,11 +311,40 @@ function BarrasEtapas({
           ? `${e.label} · planeado: ${formatFecha(e.planInicio)} → ${formatFecha(e.planFin)}${e.duracionPlan != null ? ` (${e.duracionPlan}d)` : ''}`
           : `${e.label} · ejecutado: ${formatFecha(e.realInicio)} → ${e.enCurso ? 'en curso' : formatFecha(e.realFin)}${e.duracionReal != null ? ` (${e.duracionReal}d)` : ''} · ${icono.label}`
         const desv = esPlan ? null : e.desvFin
+        const movida = esPlan && (e.planInicioOriginal !== e.planInicio || e.planFinOriginal !== e.planFin)
+        const original = movida ? tramo(escala, e.planInicioOriginal ?? e.planFinOriginal, e.planFinOriginal ?? e.planInicioOriginal) : null
+        const sentido: keyof typeof MOVIMIENTO = (e.desplazamientoFin ?? 0) < 0 ? 'atras' : 'adelante'
+        // Planeación original (contorno punteado) y zonas desplazadas encima de la barra actual
+        const capasMovimiento = movida && (
+          <>
+            {original && (
+              <div
+                key="original"
+                title={`${e.label} · planeación original: ${formatFecha(e.planInicioOriginal)} → ${formatFecha(e.planFinOriginal)}`}
+                className="pointer-events-auto absolute rounded-[4px]"
+                style={{
+                  left: original.x + 1, width: original.w - 2, top: (alto - BARRA_H) / 2 - 3, height: BARRA_H + 6,
+                  border: `1.5px dashed ${MOVIMIENTO[sentido].borde}`,
+                }}
+              />
+            )}
+            {zonasMovimiento(e, escala).map((z, i) => (
+              <div
+                key={i}
+                title={z.titulo}
+                className="absolute z-[1] rounded-[3px]"
+                style={{ left: z.x, width: z.w, top: (alto - BARRA_H) / 2, height: BARRA_H, ...punteado(z.sentido) }}
+              />
+            ))}
+          </>
+        )
 
         // Cerrado es un hito: rombo (planeado) o círculo (ejecutado) con su nombre al lado
         if (esHito) {
           return (
-            <div key={e.estado} title={titulo} className="absolute flex items-center gap-1.5" style={{ left: t.x + 4, top: (alto - 12) / 2 }}>
+            <div key={e.estado} className="contents">
+            {capasMovimiento}
+            <div title={titulo} className="absolute flex items-center gap-1.5" style={{ left: t.x + 4, top: (alto - 12) / 2 }}>
               <span
                 className={cn('h-3 w-3 shrink-0', esPlan ? 'rotate-45' : 'rounded-full border-2 border-white shadow-sm')}
                 style={esPlan ? { backgroundColor: color.plan, border: `1.5px solid ${color.borde}` } : { backgroundColor: color.real }}
@@ -278,12 +352,14 @@ function BarrasEtapas({
               <span className="whitespace-nowrap text-[10px] font-semibold text-slate-600">{e.label}</span>
               {desv != null && desv !== 0 && <BadgeDesv dias={desv} />}
             </div>
+            </div>
           )
         }
 
         return (
+          <div key={e.estado} className="contents">
+          {capasMovimiento}
           <div
-            key={e.estado}
             title={titulo}
             className="absolute flex items-center justify-center gap-1 overflow-hidden rounded-[4px] px-1.5"
             style={{
@@ -297,6 +373,8 @@ function BarrasEtapas({
           >
             <span className="min-w-0 truncate text-[10px] font-semibold leading-none">{e.label}</span>
             {desv != null && desv !== 0 && <BadgeDesv dias={desv} />}
+            {esPlan && e.desplazamientoFin != null && e.desplazamientoFin !== 0 && <BadgeDesv dias={e.desplazamientoFin} prefijo="↻" />}
+          </div>
           </div>
         )
       })}
@@ -304,13 +382,13 @@ function BarrasEtapas({
   )
 }
 
-function BadgeDesv({ dias }: { dias: number }) {
+function BadgeDesv({ dias, prefijo }: { dias: number; prefijo?: string }) {
   return (
     <span className={cn(
       'shrink-0 rounded bg-white/90 px-1 text-[9px] font-bold leading-[14px]',
       dias > 0 ? 'text-red-600' : 'text-emerald-700'
     )}>
-      {formatDesv(dias)}
+      {prefijo}{formatDesv(dias)}
     </span>
   )
 }
@@ -385,6 +463,24 @@ function FilaRequerimiento({
             {!req.tienePlan
               ? <span className="shrink-0 text-[10px] italic text-slate-400">Sin planeación</span>
               : alertas > 0 && <span className="shrink-0 text-[10px] font-semibold text-red-600">{alertas} con alerta</span>}
+            {(req.replaneaciones.length > 0 || (req.desplazamiento ?? 0) !== 0) && (
+              <span
+                className={cn(
+                  'flex shrink-0 items-center gap-0.5 rounded px-1 text-[10px] font-semibold',
+                  (req.desplazamiento ?? 0) < 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
+                )}
+                title={[
+                  req.desplazamiento ? `Fecha final movida ${formatDesv(req.desplazamiento)} frente a la planeación original` : null,
+                  req.replaneaciones.length
+                    ? `${req.replaneaciones.length} re-planeación(es) · penalización ${req.penalizacionDias}d · ${formatCOP(req.penalizacionCop)}`
+                    : null,
+                  ...req.replaneaciones.map(r => `— ${new Date(r.fecha).toLocaleDateString('es-CO')}: ${r.justificacion}`),
+                ].filter(Boolean).join('\n')}
+              >
+                <History size={10} />
+                {req.desplazamiento ? formatDesv(req.desplazamiento) : req.replaneaciones.length}
+              </span>
+            )}
           </div>
         </div>
 
@@ -520,6 +616,15 @@ export function GanttPlaneacion({
           <span className="inline-block h-2.5 w-8 rounded-[3px] bg-slate-600" style={{ backgroundImage: TEXTURA_EN_CURSO, backgroundSize: '8px 8px' }} /> En curso
         </span>
         <span className="flex items-center gap-1.5"><span className="font-semibold text-red-600">+Nd</span> días de retraso al cierre</span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-8 rounded-[3px]" style={punteado('adelante')} /> Planeación movida hacia adelante
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-8 rounded-[3px]" style={punteado('atras')} /> Planeación movida hacia atrás
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-8 rounded-[3px] border-[1.5px] border-dashed border-slate-500" /> Planeación original
+        </span>
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-3 w-3 rounded-sm border border-amber-300 bg-amber-400" /> Hoy
         </span>
