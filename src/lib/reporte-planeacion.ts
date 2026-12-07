@@ -118,7 +118,7 @@ export async function calcularReportePlaneacion(supabase: unknown): Promise<Requ
   const ids = [...incluidos]
   if (ids.length === 0) return []
 
-  const [{ data: historial }, { data: asignaciones }, { data: histPlan }, { data: replans }] = await Promise.all([
+  const [{ data: historial }, { data: histPlan }, { data: replans }, { data: asignaciones }] = await Promise.all([
     (supabase as any)
       .from('historial_estados')
       .select('requerimiento_id, estado_nuevo, created_at')
