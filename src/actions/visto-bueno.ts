@@ -117,13 +117,22 @@ export async function crearSolicitudVistoBueno(
       .single()
     if (!req) return { ok: false, error: 'Requerimiento no encontrado' }
 
-    // Construir lista de firmantes: partes_interesadas + responsable + estrategia
+    // Construir lista de firmantes: partes_interesadas + responsable
+    // (+ Dirección de Estrategia solo para la salida en vivo; el inicio del
+    // desarrollo — visto bueno de documentación — no requiere su firma)
     const emailsRaw: string[] = [
       ...(req.partes_interesadas ?? []),
       req.responsable ?? '',
     ].filter(e => e && e.includes('@'))
 
-    const emailsUnicos = [...new Set([...emailsRaw, EMAIL_ESTRATEGIA])]
+    const requiereEstrategia = tipo === 'SALIDA_VIVO'
+    const emailsUnicos = [...new Set([
+      ...emailsRaw,
+      ...(requiereEstrategia ? [EMAIL_ESTRATEGIA] : []),
+    ])]
+    if (emailsUnicos.length === 0) {
+      return { ok: false, error: 'El requerimiento no tiene responsable ni partes interesadas con correo para firmar' }
+    }
 
     // Buscar nombres en perfiles para cada email
     const { data: perfiles } = await (supabase as any)
@@ -154,7 +163,7 @@ export async function crearSolicitudVistoBueno(
       requerimiento_id: reqId,
       email_requerido:  email,
       nombre_requerido: nombresPorEmail[email] ?? null,
-      es_estrategia:    email === EMAIL_ESTRATEGIA,
+      es_estrategia:    requiereEstrategia && email === EMAIL_ESTRATEGIA,
       firmado:          false,
     }))
     await (supabase as any).from('firmas_visto_bueno').insert(firmasInsert)
@@ -177,7 +186,7 @@ export async function crearSolicitudVistoBueno(
             solicitadoPor: perfil?.nombre_completo ?? 'Administrador',
             mensaje: mensaje ?? null,
             enlace,
-            esEstrategia: email === EMAIL_ESTRATEGIA,
+            esEstrategia: requiereEstrategia && email === EMAIL_ESTRATEGIA,
           }),
           requerimientoId: reqId,
         })
@@ -222,10 +231,15 @@ export async function firmarVistoBueno(
     // Verificar si todas las firmas de la solicitud ya están completas
     const { data: todasFirmas } = await (supabase as any)
       .from('firmas_visto_bueno')
-      .select('firmado')
+      .select('firmado, es_estrategia')
       .eq('solicitud_id', firma.solicitud_id)
 
-    const todasFirmadas = (todasFirmas ?? []).every((f: any) => f.firmado)
+    // En el visto bueno de documentación (inicio del desarrollo) la firma de
+    // Estrategia ya no es obligatoria: se ignora en solicitudes antiguas que la tengan.
+    const esDocumentacion = firma.solicitud?.tipo === 'DOCUMENTACION'
+    const todasFirmadas = (todasFirmas ?? [])
+      .filter((f: any) => !(esDocumentacion && f.es_estrategia))
+      .every((f: any) => f.firmado)
     if (todasFirmadas) {
       await (supabase as any)
         .from('solicitudes_visto_bueno')

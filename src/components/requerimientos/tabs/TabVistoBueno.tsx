@@ -582,9 +582,11 @@ function ModalNuevaSolicitud({
             <ul className="space-y-1 text-slate-500 ml-4 list-disc">
               <li>Todas las <strong>partes interesadas</strong> vinculadas al requerimiento</li>
               <li>El <strong>responsable</strong> del requerimiento</li>
-              <li className="font-semibold text-blue-600">
-                Dirección de Estrategia (dc.estrategia@iwglogistics.com) — verificará que todas las partes estén involucradas
-              </li>
+              {tipo === 'SALIDA_VIVO' && (
+                <li className="font-semibold text-blue-600">
+                  Dirección de Estrategia (dc.estrategia@iwglogistics.com) — verificará que todas las partes estén involucradas
+                </li>
+              )}
             </ul>
           </div>
 
