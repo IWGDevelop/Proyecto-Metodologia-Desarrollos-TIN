@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import {
-  BellRing, CalendarDays, ClipboardList, Copy, FolderTree, ListChecks, SlidersHorizontal, Timer,
+  BellRing, CalendarDays, ClipboardList, Copy, FolderTree, ListChecks, Mail, SlidersHorizontal, Timer,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { DatosConfigTickets } from '@/actions/tickets/configuracion'
@@ -11,6 +11,7 @@ import { TabCampos } from './TabCampos'
 import { TabCausas } from './TabCausas'
 import { TabObjetivos } from './TabObjetivos'
 import { TabCalendario } from './TabCalendario'
+import { TabNotificaciones } from './TabNotificaciones'
 import { TabRecordatorios } from './TabRecordatorios'
 import { TabPlantillas } from './TabPlantillas'
 import { TabParametros } from './TabParametros'
@@ -21,6 +22,7 @@ const TABS = [
   { id: 'causas',       label: 'Causas de cierre',   Icon: ClipboardList },
   { id: 'objetivos',    label: 'Tiempos objetivo',   Icon: Timer },
   { id: 'calendario',   label: 'Calendario laboral', Icon: CalendarDays },
+  { id: 'notificaciones', label: 'Notificaciones',   Icon: Mail },
   { id: 'recordatorios', label: 'Recordatorios',     Icon: BellRing },
   { id: 'plantillas',   label: 'Ingreso y retiro',   Icon: Copy },
   { id: 'parametros',   label: 'Parámetros',         Icon: SlidersHorizontal },
@@ -69,6 +71,7 @@ export function ConfiguracionTickets({ datos }: { datos: DatosConfigTickets }) {
       {tab === 'causas' && <TabCausas datos={datos} />}
       {tab === 'objetivos' && <TabObjetivos datos={datos} />}
       {tab === 'calendario' && <TabCalendario datos={datos} />}
+      {tab === 'notificaciones' && <TabNotificaciones datos={datos} />}
       {tab === 'recordatorios' && <TabRecordatorios datos={datos} />}
       {tab === 'plantillas' && <TabPlantillas datos={datos} />}
       {tab === 'parametros' && <TabParametros datos={datos} />}

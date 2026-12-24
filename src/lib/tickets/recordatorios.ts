@@ -8,6 +8,7 @@ import { textoPlanoComentario } from './comentario-rico'
 import { registrarEvento } from './historial'
 import { cargarCalendarioLaboral, diasHabilesEntre, diferenciaDiasHabiles, esDiaHabil, fechaLocal, horaLocal, type CalendarioLaboral } from './horas-habiles'
 import { crearNotificacion } from './notificar'
+import { correosConfigurados } from './notificaciones-config'
 import { nivelRecordatorio } from './semaforo'
 import { cargarObjetivos, elegirObjetivo, leerTodo, recalcularTiemposTickets, type ObjetivoTiempo, type ResultadoTiempos } from './tiempos'
 import {
@@ -57,7 +58,7 @@ interface TicketCron {
   solicitante_id: string
   responsable_id: string | null
   aprobador_id: string | null
-  tipologia: { nombre: string; se_mide_contra: SeMideContra } | null
+  tipologia: { nombre: string; se_mide_contra: SeMideContra; visibilidad_restringida: boolean } | null
 }
 
 type Audiencia = 'tin' | 'usuario' | 'aprobador'
@@ -119,7 +120,7 @@ export async function ejecutarRecordatoriosTickets(
   const tickets = await leerTodo<TicketCron>((d, h) =>
     supabase
       .from('tickets')
-      .select('id, numero, asunto, estado, prioridad, fecha_creacion, fecha_requerida, respuesta_vencida, solucion_vencida, solicitante_id, responsable_id, aprobador_id, tipologia:ticket_tipologias(nombre, se_mide_contra)')
+      .select('id, numero, asunto, estado, prioridad, fecha_creacion, fecha_requerida, respuesta_vencida, solucion_vencida, solicitante_id, responsable_id, aprobador_id, tipologia:ticket_tipologias(nombre, se_mide_contra, visibilidad_restringida)')
       .in('estado', [...ESTADOS_ABIERTOS, 'RESUELTO'])
       .order('numero', { ascending: true })
       .range(d, h),
@@ -446,7 +447,12 @@ async function ejecutarDisparo(ctx: Ctx, t: TicketCron, dsp: Disparo, codigo: st
   const { supabase, appUrl } = ctx
   const { regla } = dsp
   const destinos = resolverDestinos(ctx, regla.destinatarios, t)
-  const correos = [...destinos.emails.tin, ...destinos.emails.aprobador, ...destinos.emails.usuario]
+  const delaRegla = [...destinos.emails.tin, ...destinos.emails.aprobador, ...destinos.emails.usuario]
+  // Correos configurados para este recordatorio: les llega aunque la regla solo avise en la app
+  const notif = ctx.cfg.notificaciones
+  const restringido = !!t.tipologia?.visibilidad_restringida
+  let extras = correosConfigurados(notif, [`REC_${regla.disparador}`], restringido, usaCorreo(regla) ? delaRegla : [])
+  const correos = [...new Set([...delaRegla, ...extras])]
   const clave = `${t.id}:${regla.id}:${dsp.ciclo}`
   if (!(await reservar(ctx, clave, t.id, regla, correos.length ? correos : [...destinos.ids]))) return false
 
@@ -474,18 +480,20 @@ async function ejecutarDisparo(ctx: Ctx, t: TicketCron, dsp: Disparo, codigo: st
   if (cerrado) {
     const emailSolicitante = ctx.personas.get(t.solicitante_id)?.email?.toLowerCase()
     if (emailSolicitante) destinos.emails.usuario.delete(emailSolicitante)
+    const conCierre = correosConfigurados(notif, ['CERRADO'], restringido)
+    extras = extras.filter(e => !conCierre.includes(e))
   }
 
   // Envío
   const intro =regla.plantilla && !/^[A-Z0-9_]+$/.test(regla.plantilla.trim()) ? `${regla.plantilla.trim()} ${dsp.intro}` : dsp.intro
-  if (usaCorreo(regla)) {
+  if (usaCorreo(regla) || extras.length) {
     const enlaces: Record<Audiencia, string | undefined> = {
       tin: appUrl ? `${appUrl}/admin/tickets/${t.id}` : undefined,
       usuario: appUrl ? `${appUrl}/mis-tickets/${t.id}` : undefined,
       aprobador: appUrl ? `${appUrl}/mis-tickets/aprobaciones` : undefined,
     }
     for (const aud of ['tin', 'aprobador', 'usuario'] as Audiencia[]) {
-      const to = [...destinos.emails[aud]]
+      const to = [...(usaCorreo(regla) ? destinos.emails[aud] : []), ...(aud === 'tin' ? extras : [])]
       if (!to.length) continue
       // Al usuario no se le muestran los datos internos de TIN
       const filas = aud === 'tin' ? dsp.filas : dsp.filas.filter(([k]) => k !== 'Tiempo que queda')
@@ -566,10 +574,10 @@ async function enviarResumenDiario(
   const bandeja = appUrl ? `${appUrl}/admin/tickets` : undefined
   let enviados = 0
 
-  const enviar = async (clave: string, ids: string[], emails: string[], nombre: string, lista: TicketResumenDiario[], conResponsable: boolean) => {
+  const enviar = async (clave: string, ids: string[], emails: string[], nombre: string, lista: TicketResumenDiario[], conResponsable: boolean, forzarCorreo = false) => {
     if (!lista.length || (!ids.length && !emails.length)) return
     if (!(await reservar(ctx, clave, null, regla, emails.length ? emails : ids))) return
-    if (usaCorreo(regla) && emails.length) {
+    if ((usaCorreo(regla) || forzarCorreo) && emails.length) {
       await sendEmail({
         remitente: MARCA_TICKETS,
         to: emails,
@@ -602,9 +610,18 @@ async function enviarResumenDiario(
 
   // Coordinador / Dirección: todos los abiertos
   const globales = regla.destinatarios.filter(d => d === 'COORDINADOR' || d === 'DIRECCION')
+  let yaReciben: string[] = []
   if (globales.length) {
     const destinos = resolverDestinos(ctx, globales, null)
+    if (usaCorreo(regla)) yaReciben = [...destinos.emails.tin]
     await enviar(`resumen:${regla.id}:global:${hoy}`, [...destinos.ids], [...destinos.emails.tin], 'equipo de TIN', ordenar(abiertos.map(fila)), true)
   }
+
+  // Correos configurados: todos los abiertos; los restringidos solo a quien los tenga habilitados
+  const conRestringidos = correosConfigurados(cfg.notificaciones, ['REC_RESUMEN_DIARIO'], true, yaReciben)
+  const sinRestringidos = correosConfigurados(cfg.notificaciones, ['REC_RESUMEN_DIARIO'], false, [...yaReciben, ...conRestringidos])
+  const visibles = abiertos.filter(x => !x.t.tipologia?.visibilidad_restringida)
+  await enviar(`resumen:${regla.id}:config-todos:${hoy}`, [], conRestringidos, 'equipo de TIN', ordenar(abiertos.map(fila)), true, true)
+  await enviar(`resumen:${regla.id}:config:${hoy}`, [], sinRestringidos, 'equipo de TIN', ordenar(visibles.map(fila)), true, true)
   return enviados
 }

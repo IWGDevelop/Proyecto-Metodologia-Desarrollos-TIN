@@ -8,6 +8,7 @@ import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getUsuarioActual, puedeGestionar, NO_AUTORIZADO } from '@/lib/supabase/guards'
 import { obtenerConfigTickets, type ConfigTickets } from '@/lib/tickets/config'
+import { normalizarNotificaciones, type ConfigNotificaciones } from '@/lib/tickets/notificaciones-config'
 import { CONFIG_CLAVES, RECURSOS_TICKETS, ZONA_HORARIA } from '@/lib/tickets/constantes'
 import type {
   AccionRecordatorio,
@@ -928,9 +929,46 @@ export async function eliminarItemPlantilla(id: string): Promise<Resultado> {
 
 // ── Parámetros generales ─────────────────────────────────────────────────────
 
-export type ParametrosInput = {
+export type NotificacionesInput = {
+  notificaciones: ConfigNotificaciones
   emailsCoordinador: string[]
   emailsDireccion: string[]
+}
+
+export async function guardarNotificacionesTickets(p: NotificacionesInput): Promise<Resultado> {
+  if (!(await autorizado())) return { ok: false, error: NO_AUTORIZADO }
+  try {
+    const correos = (xs: string[]) => [...new Set((xs ?? []).map(x => x.trim().toLowerCase()).filter(Boolean))]
+    const emailsCoordinador = correos(p.emailsCoordinador)
+    const emailsDireccion = correos(p.emailsDireccion)
+    const notificaciones = normalizarNotificaciones(p.notificaciones)
+
+    const vistos = new Set<string>()
+    for (const d of notificaciones.destinatarios) {
+      if (!d.correo) return { ok: false, error: 'Hay un destinatario sin correo' }
+      if (vistos.has(d.correo)) return { ok: false, error: `El correo ${d.correo} está repetido` }
+      vistos.add(d.correo)
+      if (!d.tipos.length) return { ok: false, error: `Elige al menos una notificación para ${d.correo}` }
+    }
+    const malos = [...emailsCoordinador, ...emailsDireccion, ...vistos].filter(x => !esCorreo(x))
+    if (malos.length) return { ok: false, error: `Correo no válido: ${malos.join(', ')}` }
+
+    const pares: [string, unknown][] = [
+      [CONFIG_CLAVES.NOTIFICACIONES, notificaciones],
+      [CONFIG_CLAVES.EMAILS_COORDINADOR, emailsCoordinador],
+      [CONFIG_CLAVES.EMAILS_DIRECCION, emailsDireccion],
+    ]
+    const ahora = new Date().toISOString()
+    const { error } = await db()
+      .from('ticket_config')
+      .upsert(pares.map(([clave, valor]) => ({ clave, valor, updated_at: ahora })), { onConflict: 'clave' })
+    if (error) return { ok: false, error: error.message }
+    refrescar()
+    return { ok: true }
+  } catch (e) { return fallo(e, 'Error al guardar las notificaciones') }
+}
+
+export type ParametrosInput = {
   diasCierreAutomatico: number
   horaResumenDiario: string
   sedes: string[]
@@ -942,11 +980,6 @@ export async function guardarParametrosTickets(p: ParametrosInput): Promise<Resu
   if (!(await autorizado())) return { ok: false, error: NO_AUTORIZADO }
   try {
     const limpiar = (xs: string[]) => [...new Set((xs ?? []).map(x => x.trim()).filter(Boolean))]
-    const emailsCoordinador = limpiar(p.emailsCoordinador).map(x => x.toLowerCase())
-    const emailsDireccion = limpiar(p.emailsDireccion).map(x => x.toLowerCase())
-    const malos = [...emailsCoordinador, ...emailsDireccion].filter(x => !esCorreo(x))
-    if (malos.length) return { ok: false, error: `Correo no válido: ${malos.join(', ')}` }
-
     const dias = Number(p.diasCierreAutomatico)
     if (!Number.isInteger(dias) || dias < 1 || dias > 60) {
       return { ok: false, error: 'Los días para cierre automático deben ser un entero entre 1 y 60' }
@@ -966,8 +999,6 @@ export async function guardarParametrosTickets(p: ParametrosInput): Promise<Resu
     }
 
     const pares: [string, unknown][] = [
-      [CONFIG_CLAVES.EMAILS_COORDINADOR, emailsCoordinador],
-      [CONFIG_CLAVES.EMAILS_DIRECCION, emailsDireccion],
       [CONFIG_CLAVES.DIAS_CIERRE_AUTOMATICO, dias],
       [CONFIG_CLAVES.HORA_RESUMEN_DIARIO, p.horaResumenDiario],
       [CONFIG_CLAVES.SEDES, limpiar(p.sedes)],

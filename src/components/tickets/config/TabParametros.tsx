@@ -11,8 +11,6 @@ type FilaServicio = { servicio: string; modalidades: string }
 
 export function TabParametros({ datos }: { datos: DatosConfigTickets }) {
   const c = datos.config
-  const [coord, setCoord] = useState(c.emailsCoordinador.join('\n'))
-  const [direc, setDirec] = useState(c.emailsDireccion.join('\n'))
   const [dias, setDias] = useState(String(c.diasCierreAutomatico))
   const [hora, setHora] = useState(c.horaResumenDiario)
   const [sedes, setSedes] = useState(c.sedes.join('\n'))
@@ -24,8 +22,6 @@ export function TabParametros({ datos }: { datos: DatosConfigTickets }) {
 
   const guardar = () => ejecutar(
     () => guardarParametrosTickets({
-      emailsCoordinador: textoALista(coord),
-      emailsDireccion: textoALista(direc),
       diasCierreAutomatico: Number(dias),
       horaResumenDiario: hora,
       sedes: sedes.split('\n').map(s => s.trim()).filter(Boolean),
@@ -42,18 +38,7 @@ export function TabParametros({ datos }: { datos: DatosConfigTickets }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Seccion titulo="Destinatarios de escalamiento" descripcion="Un correo por línea. Reciben los recordatorios dirigidos a «Coordinador TIN» y «Dirección de TI».">
-          <div className="grid gap-3 p-4 sm:grid-cols-2">
-            <Campo etiqueta="Correos del Coordinador TIN">
-              <textarea rows={4} value={coord} onChange={e => setCoord(e.target.value)} className={claseTextarea} />
-            </Campo>
-            <Campo etiqueta="Correos de la Dirección de TI">
-              <textarea rows={4} value={direc} onChange={e => setDirec(e.target.value)} className={claseTextarea} />
-            </Campo>
-          </div>
-        </Seccion>
-
+      <div>
         <Seccion titulo="Automatismos">
           <div className="grid gap-3 p-4 sm:grid-cols-3">
             <Campo etiqueta="Días para cierre automático" ayuda="Días hábiles en Resuelto o en espera de usuario sin respuesta.">

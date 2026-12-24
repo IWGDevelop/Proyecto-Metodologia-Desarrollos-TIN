@@ -263,6 +263,8 @@ export const CONFIG_CLAVES = {
   EMAILS_COORDINADOR: 'emails_coordinador',
   /** string[]: correos de la Dirección de TI */
   EMAILS_DIRECCION: 'emails_direccion',
+  /** ConfigNotificaciones: a quién le llega cada correo */
+  NOTIFICACIONES: 'notificaciones',
   /** "HH:MM": hora del resumen diario */
   HORA_RESUMEN_DIARIO: 'hora_resumen_diario',
   /** ServiciosIGSI */

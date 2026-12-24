@@ -6,6 +6,10 @@ import { obtenerConfigTickets } from './config'
 import { crearNotificacion } from './notificar'
 import { bloquesComentario } from './comentario-rico'
 import { listarInteresados } from './interesados'
+import {
+  NOTIFICACIONES_FLUJO, correosConfigurados, participanteRecibe,
+  type ConfigNotificaciones, type NotificacionFlujo, type RolParticipante,
+} from './notificaciones-config'
 import type { EstadoTicket, PrioridadTicket } from './types'
 
 // Correos y avisos del flujo de tickets (solo servidor). Todo es best-effort:
@@ -93,20 +97,23 @@ interface DatosCorreo {
   /** Partes interesadas del ticket (ticket_interesados) */
   interesados: PerfilCorreo[]
   emailsCoordinador: string[]
+  notificaciones: ConfigNotificaciones
+  /** Tipología con visibilidad restringida */
+  restringido: boolean
   appUrl: string
 }
 
 async function cargarDatos(supabase: SupabaseClient, ticketId: string): Promise<DatosCorreo | null> {
   const { data: t } = await supabase
     .from('tickets')
-    .select('id, numero, asunto, descripcion, estado, prioridad, fecha_requerida, solicitante_id, responsable_id, aprobador_id, tipologia:ticket_tipologias(nombre, es_novedad_igsi), categoria:ticket_categorias(nombre)')
+    .select('id, numero, asunto, descripcion, estado, prioridad, fecha_requerida, solicitante_id, responsable_id, aprobador_id, tipologia:ticket_tipologias(nombre, es_novedad_igsi, visibilidad_restringida), categoria:ticket_categorias(nombre)')
     .eq('id', ticketId)
     .single()
   if (!t) return null
   const ticket = t as unknown as {
     id: string; numero: number; asunto: string; descripcion: string; estado: EstadoTicket; prioridad: PrioridadTicket
     fecha_requerida: string | null; solicitante_id: string; responsable_id: string | null; aprobador_id: string | null
-    tipologia: { nombre: string; es_novedad_igsi: boolean } | null; categoria: { nombre: string } | null
+    tipologia: { nombre: string; es_novedad_igsi: boolean; visibilidad_restringida: boolean } | null; categoria: { nombre: string } | null
   }
   const ids = [ticket.solicitante_id, ticket.responsable_id, ticket.aprobador_id].filter((x): x is string => !!x)
   const { data: perfiles } = await supabase.from('perfiles').select('id, nombre_completo, email').in('id', ids)
@@ -131,6 +138,8 @@ async function cargarDatos(supabase: SupabaseClient, ticketId: string): Promise<
     aprobador: ticket.aprobador_id ? mapa.get(ticket.aprobador_id) ?? null : null,
     interesados: interesados.map(p => ({ id: p.id, nombre_completo: p.nombre_completo, email: p.email })),
     emailsCoordinador: config.emailsCoordinador ?? [],
+    notificaciones: config.notificaciones,
+    restringido: !!ticket.tipologia?.visibilidad_restringida,
     appUrl: getAppUrl(),
   }
 }
@@ -159,6 +168,34 @@ async function enviar(to: string | (string | null | undefined)[] | null | undefi
   } catch (e) {
     console.error('[tickets] No se pudo enviar el correo:', subject, e)
   }
+}
+
+/** ¿El participante recibe por correo esta notificación? (Config. Tickets → Notificaciones) */
+function recibe(d: DatosCorreo, tipo: NotificacionFlujo, rol: RolParticipante): boolean {
+  return participanteRecibe(d.notificaciones, tipo, rol)
+}
+
+/** Copia informativa a los correos configurados para alguno de los `tipos`, sin repetir a los participantes que ya la reciben */
+async function enviarConfigurados(d: DatosCorreo, tipos: NotificacionFlujo[], titulo: string, extra = '') {
+  const personas: Record<RolParticipante, (string | null | undefined)[]> = {
+    SOLICITANTE: [d.solicitante?.email],
+    RESPONSABLE: [d.responsable?.email],
+    APROBADOR: d.aprobador?.email ? [d.aprobador.email] : d.emailsCoordinador,
+    INTERESADOS: d.interesados.map(p => p.email),
+  }
+  const yaReciben = NOTIFICACIONES_FLUJO
+    .filter(n => tipos.includes(n.value))
+    .flatMap(n => (n.roles as readonly RolParticipante[]).filter(r => recibe(d, n.value, r)).flatMap(r => personas[r]))
+  const destinos = correosConfigurados(d.notificaciones, tipos, d.restringido, yaReciben)
+  if (!destinos.length) return
+  const html = shell(`
+    <h2 style="margin:0 0 8px;font-size:18px;color:#1e293b">${esc(titulo)}</h2>
+    <p style="margin:0 0 20px;font-size:14px;color:#64748b">Novedad del ticket <strong>${esc(d.codigo)}</strong> de <strong>${esc(d.solicitante?.nombre_completo)}</strong>.</p>
+    ${extra}
+    ${tablaDatos([...filasTicket(d), ['Responsable', d.responsable?.nombre_completo ?? 'Sin asignar']])}
+    ${boton('Ver el ticket →', `${d.appUrl}/admin/tickets/${d.id}`)}
+  `)
+  await enviar(destinos, asunto(d, titulo), html, d.id)
 }
 
 /** Aviso dentro de TIN-FLOW; best-effort */
@@ -190,6 +227,7 @@ async function conDatos(supabase: SupabaseClient, ticketId: string, fn: (d: Dato
 async function notificarInteresados(
   supabase: SupabaseClient,
   d: DatosCorreo,
+  tipo: NotificacionFlujo,
   titulo: string,
   aviso: string,
   extra = '',
@@ -205,7 +243,7 @@ async function notificarInteresados(
     ${tablaDatos(filasTicket(d))}
     ${boton('Ver el ticket →', enlace)}
   `)
-  await enviar(destino.map(p => p.email), asunto(d, titulo), html, d.id)
+  if (recibe(d, tipo, 'INTERESADOS')) await enviar(destino.map(p => p.email), asunto(d, titulo), html, d.id)
   await avisar(supabase, destino.map(p => p.id), d.id, aviso)
 }
 
@@ -253,6 +291,8 @@ export async function avisarComentario(supabase: SupabaseClient, ticketId: strin
 export async function enviarAcuseCreacion(supabase: SupabaseClient, ticketId: string): Promise<void> {
   await conDatos(supabase, ticketId, async d => {
     const enlace = `${d.appUrl}/mis-tickets/${d.id}`
+    // Con aprobación pendiente todavía no se espera un responsable: se avisa al aprobarse
+    const sinResponsable = !d.responsable && d.estado !== 'ESPERA_APROBACION'
     const espera = d.estado === 'ESPERA_APROBACION'
       ? `<p style="margin:0 0 20px;font-size:14px;color:#92400e;background:#fef3c7;border-radius:8px;padding:10px 14px">Esta solicitud requiere aprobación${d.aprobador ? ` de <strong>${esc(d.aprobador.nombre_completo)}</strong>` : ''}. TIN la atenderá cuando sea aprobada.</p>`
       : ''
@@ -263,7 +303,8 @@ export async function enviarAcuseCreacion(supabase: SupabaseClient, ticketId: st
       ${tablaDatos(filasTicket(d))}
       ${boton('Ver mi ticket →', enlace)}
     `)
-    await enviar(d.solicitante?.email, asunto(d, 'Ticket recibido'), html, d.id)
+    if (recibe(d, 'TICKET_NUEVO', 'SOLICITANTE')) await enviar(d.solicitante?.email, asunto(d, 'Ticket recibido'), html, d.id)
+    await enviarConfigurados(d, sinResponsable ? ['TICKET_NUEVO', 'SIN_RESPONSABLE'] : ['TICKET_NUEVO'], sinResponsable ? 'Ticket nuevo sin responsable' : 'Ticket nuevo', bloqueTexto('Descripción', d.descripcion))
   })
 }
 
@@ -281,7 +322,10 @@ export async function enviarSolicitudAprobacion(supabase: SupabaseClient, ticket
       ${bloqueTexto('Descripción', d.descripcion)}
       ${boton('Aprobar o rechazar →', enlace, '#16a34a')}
     `)
-    await enviar(sinAprobador ? d.emailsCoordinador : d.aprobador!.email, asunto(d, 'Aprobación pendiente'), html, d.id)
+    if (recibe(d, 'APROBACION_PENDIENTE', 'APROBADOR')) {
+      await enviar(sinAprobador ? d.emailsCoordinador : d.aprobador!.email, asunto(d, 'Aprobación pendiente'), html, d.id)
+    }
+    await enviarConfigurados(d, ['APROBACION_PENDIENTE'], 'Aprobación pendiente', bloqueTexto('Descripción', d.descripcion))
   })
   try {
     const { data } = await supabase.from('tickets').select('aprobador_id, numero, asunto').eq('id', ticketId).single()
@@ -306,9 +350,10 @@ export async function enviarResultadoAprobacion(supabase: SupabaseClient, ticket
       ${observacion ? bloqueTexto('Observación del aprobador', observacion, aprobado ? '#16a34a' : '#dc2626') : ''}
       ${boton('Ver mi ticket →', enlace)}
     `)
-    await enviar(d.solicitante?.email, asunto(d, aprobado ? 'Solicitud aprobada' : 'Solicitud rechazada'), html, d.id)
+    if (recibe(d, 'APROBACION_RESULTADO', 'SOLICITANTE')) await enviar(d.solicitante?.email, asunto(d, aprobado ? 'Solicitud aprobada' : 'Solicitud rechazada'), html, d.id)
+    await enviarConfigurados(d, aprobado && !d.responsable ? ['APROBACION_RESULTADO', 'SIN_RESPONSABLE'] : ['APROBACION_RESULTADO'], aprobado ? 'Solicitud aprobada' : 'Solicitud rechazada', observacion ? bloqueTexto('Observación del aprobador', observacion, aprobado ? '#16a34a' : '#dc2626') : '')
     await avisar(supabase, [d.solicitante?.id], d.id, `${d.codigo}: tu solicitud fue ${aprobado ? 'aprobada' : 'rechazada'}`)
-    await notificarInteresados(supabase, d, aprobado ? 'Solicitud aprobada' : 'Solicitud rechazada',
+    await notificarInteresados(supabase, d, 'APROBACION_RESULTADO', aprobado ? 'Solicitud aprobada' : 'Solicitud rechazada',
       `${d.codigo}: la solicitud fue ${aprobado ? 'aprobada' : 'rechazada'}`,
       observacion ? bloqueTexto('Observación del aprobador', observacion, aprobado ? '#16a34a' : '#dc2626') : '')
   })
@@ -327,7 +372,8 @@ export async function enviarAsignacion(supabase: SupabaseClient, ticketId: strin
       ${motivo ? bloqueTexto('Motivo de la asignación', motivo, '#64748b') : ''}
       ${boton('Atender ticket →', enlace)}
     `)
-    await enviar(d.responsable.email, asunto(d, 'Ticket asignado'), html, d.id)
+    if (recibe(d, 'ASIGNACION', 'RESPONSABLE')) await enviar(d.responsable.email, asunto(d, 'Ticket asignado'), html, d.id)
+    await enviarConfigurados(d, ['ASIGNACION'], 'Ticket asignado', motivo ? bloqueTexto('Motivo de la asignación', motivo, '#64748b') : '')
     await avisar(supabase, [d.responsable.id], d.id, `Te asignaron el ticket ${d.codigo}: ${d.asunto}`)
   })
 }
@@ -343,9 +389,10 @@ export async function enviarPeticionInformacion(supabase: SupabaseClient, ticket
       ${tablaDatos(filasTicket(d))}
       ${boton('Responder en el ticket →', enlace, '#d97706')}
     `)
-    await enviar(d.solicitante?.email, asunto(d, 'Información requerida'), html, d.id)
+    if (recibe(d, 'INFO_REQUERIDA', 'SOLICITANTE')) await enviar(d.solicitante?.email, asunto(d, 'Información requerida'), html, d.id)
+    await enviarConfigurados(d, ['INFO_REQUERIDA'], 'Información requerida', comentario ? bloqueTexto(d.responsable?.nombre_completo ?? 'TIN', comentario, '#d97706') : '')
     await avisar(supabase, [d.solicitante?.id], d.id, `${d.codigo}: TIN necesita información para continuar`)
-    await notificarInteresados(supabase, d, 'TIN necesita información para continuar',
+    await notificarInteresados(supabase, d, 'INFO_REQUERIDA', 'TIN necesita información para continuar',
       `${d.codigo}: TIN necesita información para continuar`,
       (comentario ? bloqueTexto(d.responsable?.nombre_completo ?? 'TIN', comentario, '#d97706') : '') +
       '<p style="margin:0 0 20px;font-size:13px;color:#475569">Si tienes la información, puedes responder con un comentario en el ticket.</p>')
@@ -382,9 +429,10 @@ export async function enviarRespuestaResuelto(supabase: SupabaseClient, ticketId
       ${boton('Confirmar solución →', enlace, '#16a34a')}
       ${boton('Reabrir ticket', enlace, '#64748b')}
     `)
-    await enviar(d.solicitante?.email, asunto(d, 'Ticket resuelto'), html, d.id)
+    if (recibe(d, 'RESUELTO', 'SOLICITANTE')) await enviar(d.solicitante?.email, asunto(d, 'Ticket resuelto'), html, d.id)
+    await enviarConfigurados(d, ['RESUELTO'], 'Ticket resuelto', respuesta ? bloqueTexto(conceptual ? 'Cómo se debía hacer' : 'Respuesta de TIN', respuesta, '#16a34a') : '')
     await avisar(supabase, [d.solicitante?.id], d.id, `${d.codigo} fue resuelto. Confirma la solución o reábrelo.`)
-    await notificarInteresados(supabase, d, 'Ticket resuelto', `${d.codigo} fue resuelto`,
+    await notificarInteresados(supabase, d, 'RESUELTO', 'Ticket resuelto', `${d.codigo} fue resuelto`,
       respuesta ? bloqueTexto(conceptual ? 'Cómo se debía hacer' : 'Respuesta de TIN', respuesta, '#16a34a') : '')
   })
 }
@@ -405,9 +453,10 @@ export async function enviarCierre(supabase: SupabaseClient, ticketId: string, a
       ${tablaDatos(filasTicket(d))}
       ${boton('Ver mi ticket →', enlace)}
     `)
-    await enviar(d.solicitante?.email, asunto(d, automatico ? 'Ticket cerrado automáticamente' : 'Ticket cerrado'), html, d.id)
+    if (recibe(d, 'CERRADO', 'SOLICITANTE')) await enviar(d.solicitante?.email, asunto(d, automatico ? 'Ticket cerrado automáticamente' : 'Ticket cerrado'), html, d.id)
+    await enviarConfigurados(d, ['CERRADO'], automatico ? 'Ticket cerrado automáticamente' : 'Ticket cerrado', comentario ? bloqueTexto('Comentario', comentario, '#64748b') : '')
     await avisar(supabase, [d.solicitante?.id], d.id, `${d.codigo} quedó cerrado${automatico ? ' automáticamente' : ''}`)
-    await notificarInteresados(supabase, d, automatico ? 'Ticket cerrado automáticamente' : 'Ticket cerrado',
+    await notificarInteresados(supabase, d, 'CERRADO', automatico ? 'Ticket cerrado automáticamente' : 'Ticket cerrado',
       `${d.codigo} quedó cerrado${automatico ? ' automáticamente' : ''}`,
       comentario ? bloqueTexto('Comentario', comentario, '#64748b') : '')
     if (d.responsable && d.responsable.id !== d.solicitante?.id) {
@@ -419,6 +468,7 @@ export async function enviarCierre(supabase: SupabaseClient, ticketId: string, a
 /** Aviso al responsable cuando el ticket se reabre */
 export async function avisarReapertura(supabase: SupabaseClient, ticketId: string, motivo?: string | null): Promise<void> {
   await conDatos(supabase, ticketId, async d => {
+    await enviarConfigurados(d, ['REABIERTO'], 'Ticket reabierto', motivo ? bloqueTexto('Motivo', motivo, '#d97706') : '')
     if (!d.responsable) return
     const enlace = `${d.appUrl}/admin/tickets/${d.id}`
     const html = shell(`
@@ -428,7 +478,7 @@ export async function avisarReapertura(supabase: SupabaseClient, ticketId: strin
       ${tablaDatos(filasTicket(d))}
       ${boton('Ver ticket →', enlace)}
     `)
-    await enviar(d.responsable.email, asunto(d, 'Ticket reabierto'), html, d.id)
+    if (recibe(d, 'REABIERTO', 'RESPONSABLE')) await enviar(d.responsable.email, asunto(d, 'Ticket reabierto'), html, d.id)
     await avisar(supabase, [d.responsable.id], d.id, `${d.codigo} fue reabierto`)
     await avisar(supabase, d.interesados.map(p => p.id), d.id, `${d.codigo} fue reabierto`)
   })
