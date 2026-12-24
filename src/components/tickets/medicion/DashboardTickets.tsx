@@ -110,6 +110,9 @@ export function DashboardTickets({ inicial }: { inicial: DatosDashboard }) {
   const volCat = useMemo(() => conteo(periodo, t => t.categoria), [periodo])
   const volTip = useMemo(() => conteo(periodo, t => t.tipologia), [periodo])
   const volArea = useMemo(() => conteo(periodo, t => areaLabel(t.area)), [periodo]) // eslint-disable-line react-hooks/exhaustive-deps
+  const volSuc = useMemo(() => conteo(periodo, t => t.sucursal ?? 'Sin sucursal'), [periodo])
+  const volProc = useMemo(() => conteo(periodo, t => t.proceso ?? 'Sin proceso'), [periodo])
+  const volEmp = useMemo(() => conteo(periodo, t => t.empresa ?? 'Sin empresa'), [periodo])
   const esp = useMemo(() => esperas(periodo), [periodo])
   const reap = useMemo(() => reaperturas(periodo), [periodo])
   const fecha = useMemo(() => cumplimientoFecha(periodo), [periodo])
@@ -187,6 +190,10 @@ export function DashboardTickets({ inicial }: { inicial: DatosDashboard }) {
           { titulo: 'Categoría', ancho: 24, render: r => r.categoria },
           { titulo: 'Tipología', ancho: 28, render: r => r.tipologia },
           { titulo: 'Área', ancho: 20, render: r => nombreArea(r.area) },
+          { titulo: 'Empresa', render: r => r.empresa ?? '' },
+          { titulo: 'Sucursal', ancho: 16, render: r => r.sucursal ?? '' },
+          { titulo: 'Proceso', ancho: 26, render: r => r.proceso ?? '' },
+          { titulo: 'Cargo', ancho: 28, render: r => r.cargo ?? '' },
           { titulo: 'Responsable', ancho: 24, render: r => r.responsable },
           { titulo: 'Prioridad', render: r => LABEL_PRIORIDAD_TICKET[r.prioridad as keyof typeof LABEL_PRIORIDAD_TICKET] },
           { titulo: 'Estado', ancho: 20, render: r => LABEL_ESTADO_TICKET[r.estado as keyof typeof LABEL_ESTADO_TICKET] },
@@ -258,6 +265,27 @@ export function DashboardTickets({ inicial }: { inicial: DatosDashboard }) {
           <select className={SELECT_CLASE} value={f.area ?? ''} onChange={e => aplicar({ ...f, area: e.target.value || undefined })}>
             <option value="">Todas</option>
             {datos.opciones.areas.map(a => <option key={a} value={a}>{procesos.label(a)}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs text-slate-500">
+          <span className="block">Empresa</span>
+          <select className={SELECT_CLASE} value={f.empresa ?? ''} onChange={e => aplicar({ ...f, empresa: e.target.value || undefined })}>
+            <option value="">Todas</option>
+            {datos.opciones.empresas.map(x => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs text-slate-500">
+          <span className="block">Sucursal</span>
+          <select className={SELECT_CLASE} value={f.sucursal ?? ''} onChange={e => aplicar({ ...f, sucursal: e.target.value || undefined })}>
+            <option value="">Todas</option>
+            {datos.opciones.sucursales.map(x => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs text-slate-500">
+          <span className="block">Proceso</span>
+          <select className={SELECT_CLASE} value={f.proceso ?? ''} onChange={e => aplicar({ ...f, proceso: e.target.value || undefined })}>
+            <option value="">Todos</option>
+            {datos.opciones.procesos.map(x => <option key={x} value={x}>{x}</option>)}
           </select>
         </label>
         <div className="ml-auto flex items-center gap-2">
@@ -413,6 +441,9 @@ export function DashboardTickets({ inicial }: { inicial: DatosDashboard }) {
         <Tarjeta titulo="Volumen por categoría"><Ranking filas={volCat} /></Tarjeta>
         <Tarjeta titulo="Volumen por tipología"><Ranking filas={volTip} /></Tarjeta>
         <Tarjeta titulo="Volumen por área solicitante"><Ranking filas={volArea} /></Tarjeta>
+        <Tarjeta titulo="Volumen por sucursal"><Ranking filas={volSuc} /></Tarjeta>
+        <Tarjeta titulo="Volumen por proceso (IGSI)"><Ranking filas={volProc} /></Tarjeta>
+        <Tarjeta titulo="Volumen por empresa"><Ranking filas={volEmp} /></Tarjeta>
       </div>
 
       {/* IGSI, esperas, reaperturas, fecha */}

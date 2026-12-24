@@ -24,6 +24,9 @@ export interface FiltrosDashboard {
   responsableId?: string
   categoriaId?: string
   area?: string
+  empresa?: string
+  sucursal?: string
+  proceso?: string
 }
 
 export interface FilaTicketDashboard {
@@ -33,6 +36,11 @@ export interface FilaTicketDashboard {
   estado: EstadoTicket
   prioridad: PrioridadTicket
   area: string | null
+  /** Datos del solicitante al crear el ticket (IGSI) */
+  empresa: string | null
+  sucursal: string | null
+  proceso: string | null
+  cargo: string | null
   categoria: string
   tipologia: string
   se_mide_contra: SeMideContra
@@ -75,6 +83,9 @@ export interface DatosDashboard {
     responsables: { id: string; nombre: string }[]
     categorias: { id: string; nombre: string }[]
     areas: string[]
+    empresas: string[]
+    sucursales: string[]
+    procesos: string[]
   }
   periodo: FilaTicketDashboard[]
   abiertos: FilaTicketDashboard[]
@@ -93,6 +104,14 @@ export interface DatosDashboard {
     recurrencia: { id: string; codigo: string; titulo: string; estado: EstadoBug; ticketsPeriodo: number; ticketsTotal: number }[]
   }
   generado: string
+}
+
+interface DatosSolicitanteFila {
+  id: string
+  solicitante_empresa: string | null
+  solicitante_sucursal: string | null
+  solicitante_proceso: string | null
+  solicitante_cargo: string | null
 }
 
 const SEVERIDADES: SeveridadBug[] = ['BLOQUEANTE', 'ALTA', 'MEDIA', 'BAJA']
@@ -123,6 +142,9 @@ export async function obtenerDashboardTickets(entrada: Partial<FiltrosDashboard>
     responsableId: entrada.responsableId || undefined,
     categoriaId: entrada.categoriaId || undefined,
     area: entrada.area || undefined,
+    empresa: entrada.empresa || undefined,
+    sucursal: entrada.sucursal || undefined,
+    proceso: entrada.proceso || undefined,
   }
   if (filtros.hasta < filtros.desde) [filtros.desde, filtros.hasta] = [filtros.hasta, filtros.desde]
 
@@ -137,7 +159,7 @@ export async function obtenerDashboardTickets(entrada: Partial<FiltrosDashboard>
     return q
   }
 
-  const [cal, objetivosTodos, filasPeriodo, filasAbiertos, categorias, idsResp, areasData] = await Promise.all([
+  const [cal, objetivosTodos, filasPeriodoTodas, filasAbiertosTodas, categorias, idsResp, areasData, datosSol] = await Promise.all([
     cargarCalendarioLaboral(supabase),
     cargarObjetivos(supabase),
     leerTodo<any>((d, h) =>
@@ -153,7 +175,30 @@ export async function obtenerDashboardTickets(entrada: Partial<FiltrosDashboard>
     sb.from('ticket_categorias').select('id, nombre').order('orden').then((r: any) => (r.data ?? []) as { id: string; nombre: string }[]),
     idsPersonalTI(supabase),
     leerTodo<{ area: string | null }>((d, h) => sb.from('tickets').select('area').not('area', 'is', null).range(d, h)),
+    // Aparte y tolerante: las columnas dependen de migration_tickets_datos_solicitante.sql
+    leerTodo<DatosSolicitanteFila>((d, h) =>
+      sb.from('tickets')
+        .select('id, solicitante_empresa, solicitante_sucursal, solicitante_proceso, solicitante_cargo')
+        .not('solicitante_datos_en', 'is', null)
+        .order('numero', { ascending: true })
+        .range(d, h),
+    ).catch(e => {
+      console.error('[tickets] dashboard sin datos de IGSI de los solicitantes', e)
+      return [] as DatosSolicitanteFila[]
+    }),
   ])
+
+  const datosSolPorTicket = new Map(datosSol.map(x => [x.id, x]))
+  const coincide = (t: any) => {
+    const x = datosSolPorTicket.get(t.id)
+    return (!filtros.empresa || x?.solicitante_empresa === filtros.empresa)
+      && (!filtros.sucursal || x?.solicitante_sucursal === filtros.sucursal)
+      && (!filtros.proceso || x?.solicitante_proceso === filtros.proceso)
+  }
+  const filasPeriodo = filasPeriodoTodas.filter(coincide)
+  const filasAbiertos = filasAbiertosTodas.filter(coincide)
+  const distintos = (k: Exclude<keyof DatosSolicitanteFila, 'id'>) =>
+    [...new Set(datosSol.map(x => x[k]).filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b, 'es'))
 
   // Tiempos guardados de los tickets del periodo
   const tiemposGuardados = new Map<string, any>()
@@ -184,6 +229,10 @@ export async function obtenerDashboardTickets(entrada: Partial<FiltrosDashboard>
       estado: t.estado as EstadoTicket,
       prioridad: t.prioridad as PrioridadTicket,
       area: (t.area as string | null) ?? null,
+      empresa: datosSolPorTicket.get(t.id)?.solicitante_empresa ?? null,
+      sucursal: datosSolPorTicket.get(t.id)?.solicitante_sucursal ?? null,
+      proceso: datosSolPorTicket.get(t.id)?.solicitante_proceso ?? null,
+      cargo: datosSolPorTicket.get(t.id)?.solicitante_cargo ?? null,
       categoria: t.categoria?.nombre ?? '—',
       tipologia: t.tipologia?.nombre ?? '—',
       se_mide_contra: (t.tipologia?.se_mide_contra ?? 'SLA') as SeMideContra,
@@ -332,7 +381,12 @@ export async function obtenerDashboardTickets(entrada: Partial<FiltrosDashboard>
 
   return {
     filtros,
-    opciones: { responsables, categorias, areas },
+    opciones: {
+      responsables, categorias, areas,
+      empresas: distintos('solicitante_empresa'),
+      sucursales: distintos('solicitante_sucursal'),
+      procesos: distintos('solicitante_proceso'),
+    },
     periodo,
     abiertos,
     objetivos,

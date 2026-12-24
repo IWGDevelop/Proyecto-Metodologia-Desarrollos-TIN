@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { LABEL_ESTADO_TICKET, TRANSICIONES } from './constantes'
 import { registrarEvento, registrarEventos, type EventoTicket } from './historial'
+import { guardarDatosSolicitante } from './datos-solicitante'
 import { recalcularTiemposTicket } from './tiempos'
 import type { EstadoTicket } from './types'
 import {
@@ -203,10 +204,11 @@ export async function despuesDeCrearTicket(ticketId: string): Promise<void> {
     const supabase = createAdminClient()
     const { data } = await supabase
       .from('tickets')
-      .select('id, estado, responsable_id')
+      .select('id, estado, responsable_id, solicitante_id')
       .eq('id', ticketId)
       .single()
     if (!data) return
+    await guardarDatosSolicitante(supabase, ticketId, data.solicitante_id)
     if (data.estado === 'ESPERA_APROBACION') await enviarSolicitudAprobacion(supabase, ticketId)
     if (data.responsable_id) await enviarAsignacion(supabase, ticketId, 'Asignación automática por tipología')
     await enviarAcuseCreacion(supabase, ticketId)

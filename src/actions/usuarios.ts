@@ -50,11 +50,20 @@ export async function crearUsuario(data: {
         rol: data.rol,
         activo: true,
         jefe_id: data.jefe_id || null,
-        sede: data.sede?.trim() || null,
+        sede: data.sede?.trim() || igsi.sucursal,
       }, { onConflict: 'id' })
 
     if (upsertError) {
       console.error('Profile upsert error:', upsertError.message)
+    }
+
+    // Aparte: estas columnas dependen de migration_tickets_datos_solicitante.sql
+    if (igsi.sucursal || igsi.proceso_igsi) {
+      const { error } = await (supabase as any)
+        .from('perfiles')
+        .update({ sucursal: igsi.sucursal, proceso_igsi: igsi.proceso_igsi })
+        .eq('id', authData.user.id)
+      if (error) console.error('No se guardó la sucursal/proceso de IGSI:', error.message)
     }
 
     return { ok: true }

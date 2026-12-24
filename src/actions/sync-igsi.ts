@@ -2,96 +2,24 @@
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { exigirAccesoAdmin, puedeGestionar, NO_AUTORIZADO } from '@/lib/supabase/guards'
+import { cargarDirectorioIgsi, correoIgsi, mapEmpresa, mapProceso } from '@/lib/igsi'
+import { completarDatosSolicitantes } from '@/lib/tickets/datos-solicitante'
 import type { ProcesoInterno } from '@/lib/supabase/types'
-
-interface IgsiInfo {
-  Email: string
-  Empresa: string
-  Unidad_negocio: string
-  Proceso: string
-  Cargo: string
-}
-
-// Mapeo flexible: el texto del API puede tener variaciones ortográficas
-function mapProceso(proceso: string): ProcesoInterno {
-  const p = proceso.trim().toLowerCase()
-  if (
-    p.includes('financiero') || p.includes('cartera') ||
-    p.includes('facturación') || p.includes('facturacion') ||
-    p.includes('anticipos') || p.includes('tesorería') ||
-    p.includes('tesoreria') || p.includes('contabilidad') ||
-    p.includes('nómina') || p.includes('nomina')
-  ) return 'FINANCIERO'
-  if (
-    p.includes('operaciones') || p.includes('operación') || p.includes('operacion')
-  ) return 'OPERACIONES'
-  if (
-    p.includes('comercial') || p.includes('ventas') || p.includes('mercadeo')
-  ) return 'COMERCIAL'
-  if (
-    p.includes('carga') || p.includes('logística') || p.includes('logistica') ||
-    p.includes('transporte') || p.includes('despacho')
-  ) return 'CARGA'
-  if (
-    p.includes('sistemas de gestión') || p.includes('sistemas de gestion') ||
-    p.includes('calidad') || p.includes('hseq') || p.includes('iso')
-  ) return 'SISTEMAS_GESTION'
-  if (
-    p.includes('servicio') || p.includes('cliente') ||
-    p.includes('call') || p.includes('atención') || p.includes('atencion')
-  ) return 'SERVICIO_CLIENTE'
-  if (
-    p.includes('compras') || p.includes('abastecimiento') ||
-    p.includes('proveedores') || p.includes('suministros')
-  ) return 'COMPRAS'
-  if (p.includes('seguros')) return 'SEGUROS'
-  if (
-    p.includes('datos') || p.includes('analítica') || p.includes('analitica') ||
-    p.includes('inteligencia de negocio') || p === 'bi'
-  ) return 'DATOS'
-  if (
-    p === 'ti' || p.includes('ti ') || p.includes('tecnología') ||
-    p.includes('tecnologia') || p.includes('sistemas de información') ||
-    p.includes('sistemas de informacion') || p.includes('infraestructura') ||
-    p.includes('soporte') || p.includes('desarrollo de software')
-  ) return 'TI'
-  return 'GENERAL'
-}
-
-function mapEmpresa(empresa: string): 'IWF' | 'ILT' | 'IWG' | null {
-  const e = empresa.trim().toUpperCase()
-  if (e === 'IWF' || e === 'IWG' || e === 'ILT') return e as 'IWF' | 'IWG' | 'ILT'
-  return null
-}
-
-async function fetchIgsiData(): Promise<IgsiInfo[]> {
-  const res = await fetch(
-    'https://www.igsiweb.com/Transverseservices/Api/FunctionaryInfo/GetInfoByEmail',
-    { cache: 'no-store' }
-  )
-  if (!res.ok) throw new Error(`IGSI API respondió con error ${res.status}`)
-  const data = await res.json()
-  return Array.isArray(data) ? data : []
-}
 
 // Sincroniza TODOS los perfiles existentes contra el directorio IGSI
 export async function sincronizarPerfilesDesdeIGSI(): Promise<{
   actualizados: number
   errores: number
   sinCoincidencia: number
+  ticketsCompletados: number
 }> {
   if (!(await puedeGestionar('menu:usuarios'))) throw new Error(NO_AUTORIZADO)
-  const igsiData = await fetchIgsiData()
-
-  const mapa: Record<string, IgsiInfo> = {}
-  igsiData.forEach(item => {
-    mapa[item.Email.trim().toLowerCase()] = item
-  })
+  const directorio = await cargarDirectorioIgsi()
 
   const supabase = createAdminClient()
   const { data: perfiles, error } = await (supabase as any)
     .from('perfiles')
-    .select('id, email')
+    .select('id, email, sede')
 
   if (error) throw new Error(error.message)
 
@@ -100,27 +28,35 @@ export async function sincronizarPerfilesDesdeIGSI(): Promise<{
   let sinCoincidencia = 0
 
   for (const perfil of (perfiles ?? [])) {
-    const igsi = mapa[(perfil.email ?? '').trim().toLowerCase()]
+    const igsi = directorio.get(correoIgsi(perfil.email))
     if (!igsi) { sinCoincidencia++; continue }
 
-    const proceso_interno = mapProceso(igsi.Proceso)
-    const empresa         = mapEmpresa(igsi.Empresa)
+    const proceso_interno = mapProceso(igsi.Proceso ?? '')
+    const empresa         = mapEmpresa(igsi.Empresa ?? '')
     const cargo           = igsi.Cargo?.trim() || null
+    const sucursal        = igsi.Unidad_negocio?.trim() || null
+    const proceso_igsi    = igsi.Proceso?.trim() || null
 
     const patch: Record<string, unknown> = { proceso_interno }
     if (empresa) patch.empresa = empresa
     if (cargo)   patch.cargo   = cargo
+    // La sede puesta a mano se respeta; solo se llena si está vacía
+    if (sucursal && !perfil.sede) patch.sede = sucursal
 
-    const { error: updateError } = await (supabase as any)
-      .from('perfiles')
-      .update(patch)
-      .eq('id', perfil.id)
+    const guardar = (datos: Record<string, unknown>) =>
+      (supabase as any).from('perfiles').update(datos).eq('id', perfil.id)
+    let { error: updateError } = await guardar({ ...patch, sucursal, proceso_igsi })
+    // Sin migration_tickets_datos_solicitante.sql se guarda lo demás
+    if (updateError && /sucursal|proceso_igsi/.test(updateError.message ?? '')) ({ error: updateError } = await guardar(patch))
 
     if (updateError) errores++
     else actualizados++
   }
 
-  return { actualizados, errores, sinCoincidencia }
+  // Tickets creados antes de guardar estos datos: se completan con los vigentes
+  const ticketsCompletados = await completarDatosSolicitantes(supabase, directorio)
+
+  return { actualizados, errores, sinCoincidencia, ticketsCompletados }
 }
 
 // Busca info IGSI para un solo correo (usado al crear usuario)
@@ -128,20 +64,22 @@ export async function buscarInfoIgsiPorEmail(email: string): Promise<{
   proceso_interno: ProcesoInterno | null
   empresa: 'IWF' | 'ILT' | 'IWG' | null
   cargo: string | null
+  sucursal: string | null
+  proceso_igsi: string | null
 }> {
   await exigirAccesoAdmin()
+  const vacio = { proceso_interno: null, empresa: null, cargo: null, sucursal: null, proceso_igsi: null }
   try {
-    const igsiData = await fetchIgsiData()
-    const igsi = igsiData.find(
-      item => item.Email.trim().toLowerCase() === email.trim().toLowerCase()
-    )
-    if (!igsi) return { proceso_interno: null, empresa: null, cargo: null }
+    const igsi = (await cargarDirectorioIgsi()).get(correoIgsi(email))
+    if (!igsi) return vacio
     return {
-      proceso_interno: mapProceso(igsi.Proceso),
-      empresa:         mapEmpresa(igsi.Empresa),
+      proceso_interno: mapProceso(igsi.Proceso ?? ''),
+      empresa:         mapEmpresa(igsi.Empresa ?? ''),
       cargo:           igsi.Cargo?.trim() || null,
+      sucursal:        igsi.Unidad_negocio?.trim() || null,
+      proceso_igsi:    igsi.Proceso?.trim() || null,
     }
   } catch {
-    return { proceso_interno: null, empresa: null, cargo: null }
+    return vacio
   }
 }

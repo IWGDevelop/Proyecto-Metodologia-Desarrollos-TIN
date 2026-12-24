@@ -484,14 +484,16 @@ export function GestionTicket({
                 {t.solicitante && (
                   <span>
                     {t.solicitante.nombre_completo}
-                    {t.solicitante.cargo && <span className="block text-xs text-slate-500">{t.solicitante.cargo}</span>}
+                    {(t.datosSolicitante.cargo ?? t.solicitante.cargo) && <span className="block text-xs text-slate-500">{t.datosSolicitante.cargo ?? t.solicitante.cargo}</span>}
                     {t.solicitante.email && <span className="block text-xs text-slate-400">{t.solicitante.email}</span>}
                   </span>
                 )}
               </Dato>
               <div className="grid grid-cols-2 gap-3">
                 <Dato label="Área">{labelArea(t.area ?? t.solicitante?.proceso_interno)}</Dato>
-                <Dato label="Sede">{t.sede ?? t.solicitante?.sede}</Dato>
+                <Dato label="Proceso">{t.datosSolicitante.proceso}</Dato>
+                <Dato label="Empresa">{t.datosSolicitante.empresa}</Dato>
+                <Dato label="Sucursal">{t.datosSolicitante.sucursal ?? t.sede ?? t.solicitante?.sede}</Dato>
               </div>
               <Dato label="Jefe inmediato">{t.solicitante?.jefe}</Dato>
               {t.aprobador && <Dato label="Aprobador">{t.aprobador.nombre_completo}</Dato>}

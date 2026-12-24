@@ -721,7 +721,11 @@ export async function obtenerDatosPlantilla(): Promise<DatosPlantillaFormulario 
 
 /** Pre-llena un campo del hijo con los datos del funcionario, si el nombre del campo coincide */
 function valorPrellenado(c: TicketCampoTipologia, d: CrearDesdePlantillaInput): string | null {
-  if (c.tipo_dato === 'USUARIO' || c.tipo_dato === 'CASILLA' || c.tipo_dato === 'NUMERO' || c.tipo_dato === 'LISTA') return null
+  if (c.tipo_dato === 'LISTA') {
+    const dato = { empresa: d.empresa, sucursal: d.sede, tipo_ingreso: d.tipoIngreso }[c.clave]
+    return dato ? (c.opciones ?? []).find(o => norm(o) === norm(dato)) ?? null : null
+  }
+  if (c.tipo_dato === 'USUARIO' || c.tipo_dato === 'CASILLA' || c.tipo_dato === 'NUMERO') return null
   const k = `${norm(c.clave)} ${norm(c.etiqueta)}`
   if (c.tipo_dato === 'FECHA') return c.es_fecha_requerida || k.includes('fecha') ? d.fecha : null
   const esFuncionario = k.includes('funcionario') || k.includes('nombre') || k.includes('usuario que')
@@ -750,6 +754,8 @@ export async function crearTicketsDesdePlantilla(input: CrearDesdePlantillaInput
       cargo: String(input?.cargo ?? '').trim(),
       area: String(input?.area ?? '').trim(),
       sede: String(input?.sede ?? '').trim(),
+      empresa: String(input?.empresa ?? '').trim(),
+      tipoIngreso: String(input?.tipoIngreso ?? '').trim(),
       fecha: String(input?.fecha ?? '').trim(),
       observaciones: String(input?.observaciones ?? '').trim(),
     }
@@ -764,6 +770,9 @@ export async function crearTicketsDesdePlantilla(input: CrearDesdePlantillaInput
       .eq('id', d.plantillaId)
       .maybeSingle()
     if (!plantilla || !plantilla.activa) return { ok: false, error: 'La plantilla no está disponible' }
+    if (norm(plantilla.nombre).includes('ingreso') && (!d.empresa || !d.sede || !d.tipoIngreso)) {
+      return { ok: false, error: 'Indica la empresa, la sucursal y el tipo de ingreso' }
+    }
 
     const items = ((plantilla.items ?? []) as { id: string; tipologia_id: string; asunto: string | null; orden: number }[])
       .sort((a, b) => a.orden - b.orden)
@@ -791,7 +800,9 @@ export async function crearTicketsDesdePlantilla(input: CrearDesdePlantillaInput
       `Funcionario: ${d.nombre}`,
       `Cargo: ${d.cargo}`,
       d.area ? `Área: ${d.area}` : null,
-      d.sede ? `Sede: ${d.sede}` : null,
+      d.empresa ? `Empresa: ${d.empresa}` : null,
+      d.sede ? `Sucursal: ${d.sede}` : null,
+      d.tipoIngreso ? `Tipo de ingreso: ${d.tipoIngreso}` : null,
       `Fecha: ${d.fecha}`,
       d.observaciones ? `\nObservaciones: ${d.observaciones}` : null,
     ].filter(Boolean).join('\n')

@@ -315,6 +315,8 @@ export interface TicketGestion {
   canal: CanalTicket
   area: string | null
   sede: string | null
+  /** Datos del solicitante al crear el ticket (IGSI) */
+  datosSolicitante: { empresa: string | null; sucursal: string | null; proceso: string | null; cargo: string | null }
   fechaCreacion: string
   fechaRequerida: string | null
   fechaAsignacion: string | null
@@ -482,6 +484,12 @@ export async function obtenerTicketGestion(id: string): Promise<TicketGestion | 
     canal: ticket.canal,
     area: ticket.area,
     sede: ticket.sede,
+    datosSolicitante: {
+      empresa: ticket.solicitante_empresa ?? null,
+      sucursal: ticket.solicitante_sucursal ?? null,
+      proceso: ticket.solicitante_proceso ?? null,
+      cargo: ticket.solicitante_cargo ?? null,
+    },
     fechaCreacion: ticket.fecha_creacion,
     fechaRequerida: ticket.fecha_requerida,
     fechaAsignacion: ticket.fecha_asignacion,

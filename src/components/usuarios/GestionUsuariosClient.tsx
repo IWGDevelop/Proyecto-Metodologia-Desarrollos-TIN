@@ -119,9 +119,10 @@ export function GestionUsuariosClient({ usuarios: initial, roles, sedes }: Props
     try {
       const result = await sincronizarPerfilesDesdeIGSI()
       toast.success(`${result.actualizados} perfiles sincronizados desde IGSI`, {
-        description: result.sinCoincidencia > 0
-          ? `${result.sinCoincidencia} usuarios sin coincidencia en el directorio`
-          : undefined,
+        description: [
+          result.sinCoincidencia > 0 ? `${result.sinCoincidencia} usuarios sin coincidencia en el directorio` : null,
+          result.ticketsCompletados > 0 ? `${result.ticketsCompletados} tickets completados con sucursal y proceso` : null,
+        ].filter(Boolean).join(' · ') || undefined,
       })
       if (result.errores > 0) toast.warning(`${result.errores} perfiles no pudieron actualizarse`)
       router.refresh()
@@ -230,11 +231,11 @@ export function GestionUsuariosClient({ usuarios: initial, roles, sedes }: Props
                   </td>
                   <td className="px-4 py-3 text-slate-500">{u.email}</td>
                   <td className="px-4 py-3 text-slate-500">{u.cargo ?? '—'}</td>
-                  <td className="px-4 py-3 text-slate-500">{u.proceso_interno ?? '—'}</td>
+                  <td className="px-4 py-3 text-slate-500">{u.proceso_igsi ?? u.proceso_interno ?? '—'}</td>
                   <td className="px-4 py-3 text-slate-500">{u.empresa ?? '—'}</td>
                   <td className="px-4 py-3 text-xs text-slate-500">
                     <p>{u.jefe_id ? (nombrePorId.get(u.jefe_id) ?? '—') : '—'}</p>
-                    <p className="text-slate-400">{u.sede ?? '—'}</p>
+                    <p className="text-slate-400">{u.sucursal ?? u.sede ?? '—'}</p>
                   </td>
                   <td className="px-4 py-3">
                     {u.rol === 'ADMIN_TIN' ? (

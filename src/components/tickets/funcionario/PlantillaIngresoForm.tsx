@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { crearTicketsDesdePlantilla } from '@/actions/tickets/crear'
+import { EMPRESAS_IGSI, TIPOS_INGRESO } from '@/lib/tickets/constantes'
 import { cn } from '@/lib/utils'
 import { SELECT_CLASS } from './formulario-ticket'
 import type { DatosPlantillaFormulario } from './tipos'
@@ -22,6 +23,8 @@ const esquema = z.object({
   cargo: z.string().trim().min(1, 'Escribe el cargo'),
   area: z.string(),
   sede: z.string(),
+  empresa: z.string(),
+  tipoIngreso: z.string(),
   fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Indica la fecha'),
   observaciones: z.string().max(5000),
 })
@@ -37,15 +40,17 @@ export function PlantillaIngresoForm({ datos }: { datos: DatosPlantillaFormulari
     resolver: zodResolver(esquema),
     defaultValues: {
       plantillaId: datos.plantillas.length === 1 ? datos.plantillas[0].id : '',
-      nombre: '', cargo: '', area: '', sede: '', fecha: '', observaciones: '',
+      nombre: '', cargo: '', area: '', sede: '', empresa: '', tipoIngreso: '', fecha: '', observaciones: '',
     },
   })
   const plantillaId = useWatch({ control, name: 'plantillaId' })
   const plantilla = datos.plantillas.find(p => p.id === plantillaId) ?? null
   const esRetiro = !!plantilla && plantilla.nombre.toLowerCase().includes('retiro')
 
+  const esIngreso = !!plantilla && plantilla.nombre.toLowerCase().includes('ingreso')
+
   const onSubmit = async (v: Datos) => {
-    const r = await crearTicketsDesdePlantilla(v)
+    const r = await crearTicketsDesdePlantilla(esIngreso ? v : { ...v, empresa: '', tipoIngreso: '' })
     if (!r.ok || !r.id) {
       toast.error(r.error ?? 'No se pudieron crear los tickets')
       return
@@ -130,7 +135,7 @@ export function PlantillaIngresoForm({ datos }: { datos: DatosPlantillaFormulari
             )}
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="pl-sede" className="text-sm font-medium text-slate-700">Sede</Label>
+            <Label htmlFor="pl-sede" className="text-sm font-medium text-slate-700">Sucursal{esIngreso && <Req />}</Label>
             {datos.sedes.length > 0 ? (
               <select id="pl-sede" className={SELECT_CLASS} {...register('sede')}>
                 <option value="">Selecciona…</option>
@@ -140,6 +145,24 @@ export function PlantillaIngresoForm({ datos }: { datos: DatosPlantillaFormulari
               <Input id="pl-sede" {...register('sede')} />
             )}
           </div>
+          {esIngreso && (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="pl-empresa" className="text-sm font-medium text-slate-700">Empresa<Req /></Label>
+                <select id="pl-empresa" className={SELECT_CLASS} {...register('empresa')}>
+                  <option value="">Selecciona…</option>
+                  {EMPRESAS_IGSI.map(e => <option key={e.value} value={e.value}>{e.label} · {e.nombre}</option>)}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pl-tipo" className="text-sm font-medium text-slate-700">Tipo de ingreso<Req /></Label>
+                <select id="pl-tipo" className={SELECT_CLASS} {...register('tipoIngreso')}>
+                  <option value="">Selecciona…</option>
+                  {TIPOS_INGRESO.map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+            </>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="pl-fecha" className="text-sm font-medium text-slate-700">
               Fecha de {esRetiro ? 'retiro' : 'ingreso'}<Req />

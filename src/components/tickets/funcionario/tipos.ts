@@ -117,6 +117,9 @@ export interface CrearDesdePlantillaInput {
   cargo: string
   area: string
   sede: string
+  /** Solo en ingresos */
+  empresa?: string
+  tipoIngreso?: string
   /** YYYY-MM-DD: fecha de ingreso o de retiro */
   fecha: string
   observaciones?: string

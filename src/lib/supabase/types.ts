@@ -26,6 +26,9 @@ export interface Perfil {
   avatar_url: string | null
   jefe_id?: string | null
   sede?: string | null
+  /** Directorio IGSI (migration_tickets_datos_solicitante.sql) */
+  sucursal?: string | null
+  proceso_igsi?: string | null
   created_at: string
   updated_at: string
 }

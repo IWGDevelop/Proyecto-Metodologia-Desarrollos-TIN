@@ -252,6 +252,9 @@ export const DESTINATARIOS_RECORDATORIO: { value: DestinatarioRecordatorio; labe
   { value: 'APROBADOR',        label: 'Aprobador' },
 ]
 
+/** Tipos de ingreso de personal (campo `tipo_ingreso` de "Alistamiento para nuevo ingreso") */
+export const TIPOS_INGRESO = ['Ampliación de planta', 'Cambio de cargo', 'Ingreso'] as const
+
 // ── Parámetros generales (ticket_config) ─────────────────────────────────────
 
 export const CONFIG_CLAVES = {
