@@ -177,6 +177,11 @@ export interface MiTicketDetalle {
   canal: string
   area: string | null
   sede: string | null
+  /** Datos del solicitante al crear el ticket (IGSI) */
+  empresa: string | null
+  sucursal: string | null
+  proceso: string | null
+  cargo: string | null
   categoria: string
   tipologia: string
   tipo_gestion: TipoGestion | null

@@ -259,7 +259,10 @@ export default async function MiTicketPage({ params }: { params: Promise<{ id: s
               <Dato label="Responsable">{t.responsable ?? <span className="text-slate-400">Sin asignar</span>}</Dato>
               {t.requiere_aprobacion && <Dato label="Aprobador">{t.aprobador ?? 'Coordinador TIN'}</Dato>}
               <Dato label="Impacto">{LABEL_IMPACTO_TICKET[t.impacto]}</Dato>
-              <Dato label="Área / sede">{[t.area, t.sede].filter(Boolean).join(' · ')}</Dato>
+              {t.empresa && <Dato label="Empresa">{t.empresa}</Dato>}
+              {t.sucursal && <Dato label="Sucursal">{t.sucursal}</Dato>}
+              {t.proceso && <Dato label="Proceso">{t.proceso}</Dato>}
+              {t.cargo && <Dato label="Cargo">{t.cargo}</Dato>}
               <Dato label="Canal">{t.canal === 'CORREO' ? 'Correo' : 'Formulario TIN-FLOW'}</Dato>
               {t.requerimiento && (
                 <Dato label="Requerimiento relacionado">
