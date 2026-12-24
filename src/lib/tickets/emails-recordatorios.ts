@@ -1,7 +1,7 @@
 // Plantillas HTML de los recordatorios y escalamientos de tickets.
-// Mismo estilo que src/lib/email-templates.ts (cabecera TIN-FLOW, cuerpo blanco, pie gris).
+// Mismo estilo que src/lib/email-templates.ts (cabecera TIN-TICKETS, cuerpo blanco, pie gris).
 
-const LOGO_INLINE = `<svg width="44" height="44" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="36" height="36" rx="9" fill="#1d4ed8"></rect><path d="M 5 13 C 10 13 10 18 18 18 C 26 18 26 23 31 23" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" fill="none"></path><path d="M 28 21 L 31 23 L 28 25" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"></path><path d="M 5 23 C 10 23 10 18 18 18 C 26 18 26 13 31 13" stroke="#93c5fd" stroke-width="2.8" stroke-linecap="round" fill="none"></path><path d="M 28 11 L 31 13 L 28 15" stroke="#93c5fd" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"></path><circle cx="18" cy="18" r="2.2" fill="white" opacity="0.95"></circle></svg>`
+import { MARCA_TICKETS, cabeceraTickets } from './emails-marca'
 
 export function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
@@ -18,11 +18,7 @@ function shell(content: string) {
         <tr><td style="background:#1e3a5f;padding:20px 32px">
           <table cellpadding="0" cellspacing="0">
             <tr>
-              <td style="padding-right:12px;vertical-align:middle">${LOGO_INLINE}</td>
-              <td style="vertical-align:middle">
-                <p style="margin:0;color:#fff;font-size:18px;font-weight:bold;letter-spacing:-.01em">TIN-<span style="color:#38bdf8">FLOW</span></p>
-                <p style="margin:2px 0 0;color:#64748b;font-size:10px;letter-spacing:.08em;text-transform:uppercase">Interworld Group · Tickets</p>
-              </td>
+              ${cabeceraTickets('Interworld Group · Tickets')}
             </tr>
           </table>
         </td></tr>
@@ -52,7 +48,7 @@ const TONOS: Record<TonoAviso, { fondo: string; borde: string; texto: string }> 
 
 /** Asunto estándar de los correos de un ticket */
 export function asuntoTicket(codigo: string, asunto: string, prefijo?: string) {
-  return `TIN-FLOW | ${prefijo ? `${prefijo} · ` : ''}${codigo} ${asunto}`.slice(0, 180)
+  return `${MARCA_TICKETS} | ${prefijo ? `${prefijo} · ` : ''}${codigo} ${asunto}`.slice(0, 180)
 }
 
 /** Recordatorio o escalamiento sobre un ticket */

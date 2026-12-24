@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendEmail } from '@/lib/email'
+import { MARCA_TICKETS, cabeceraTickets } from './emails-marca'
 import { codigoTicket, LABEL_ESTADO_TICKET, LABEL_PRIORIDAD_TICKET } from './constantes'
 import { obtenerConfigTickets } from './config'
 import { crearNotificacion } from './notificar'
@@ -20,8 +21,6 @@ export function esc(s: string | null | undefined): string {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
 }
 
-const LOGO_INLINE = `<svg width="44" height="44" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="36" height="36" rx="9" fill="#1d4ed8"></rect><path d="M 5 13 C 10 13 10 18 18 18 C 26 18 26 23 31 23" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" fill="none"></path><path d="M 28 21 L 31 23 L 28 25" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"></path><path d="M 5 23 C 10 23 10 18 18 18 C 26 18 26 13 31 13" stroke="#93c5fd" stroke-width="2.8" stroke-linecap="round" fill="none"></path><path d="M 28 11 L 31 13 L 28 15" stroke="#93c5fd" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"></path><circle cx="18" cy="18" r="2.2" fill="white" opacity="0.95"></circle></svg>`
-
 function shell(content: string) {
   return `<!DOCTYPE html>
 <html lang="es">
@@ -33,11 +32,7 @@ function shell(content: string) {
         <tr><td style="background:#1e3a5f;padding:20px 32px">
           <table cellpadding="0" cellspacing="0">
             <tr>
-              <td style="padding-right:12px;vertical-align:middle">${LOGO_INLINE}</td>
-              <td style="vertical-align:middle">
-                <p style="margin:0;color:#fff;font-size:18px;font-weight:bold;letter-spacing:-.01em">TIN-<span style="color:#38bdf8">FLOW</span></p>
-                <p style="margin:2px 0 0;color:#64748b;font-size:10px;letter-spacing:.08em;text-transform:uppercase">Mesa de ayuda TI · Interworld Group</p>
-              </td>
+              ${cabeceraTickets('Mesa de ayuda TI · Interworld Group')}
             </tr>
           </table>
         </td></tr>
@@ -160,7 +155,7 @@ async function enviar(to: string | (string | null | undefined)[] | null | undefi
   const destinos = (Array.isArray(to) ? to : [to]).filter((x): x is string => !!x && x.includes('@'))
   if (destinos.length === 0) return
   try {
-    await sendEmail({ to: destinos, subject, html, requerimientoId: `ticket-${ticketId}` })
+    await sendEmail({ remitente: MARCA_TICKETS, to: destinos, subject, html, requerimientoId: `ticket-${ticketId}` })
   } catch (e) {
     console.error('[tickets] No se pudo enviar el correo:', subject, e)
   }
@@ -404,7 +399,7 @@ export async function enviarCierre(supabase: SupabaseClient, ticketId: string, a
         ${automatico
           ? `El ticket <strong>${esc(d.codigo)}</strong> se cerró automáticamente porque no recibimos respuesta en el plazo establecido.`
           : `El ticket <strong>${esc(d.codigo)}</strong> quedó cerrado.`}
-        Si el problema continúa, puedes reabrirlo desde TIN-FLOW.
+        Si el problema continúa, puedes reabrirlo desde TIN-TICKETS.
       </p>
       ${comentario ? bloqueTexto('Comentario', comentario, '#64748b') : ''}
       ${tablaDatos(filasTicket(d))}

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendEmail } from '@/lib/email'
+import { MARCA_TICKETS } from './emails-marca'
 import { obtenerConfigTickets, type ConfigTickets } from './config'
 import { ESTADOS_ABIERTOS, ESTADOS_ESPERA, LABEL_ESTADO_TICKET, LABEL_PRIORIDAD_TICKET, codigoTicket } from './constantes'
 import { aplicarCambioEstado } from './flujo'
@@ -380,7 +381,7 @@ async function evaluarTicket(ctx: Ctx, t: TicketCron, r: ResultadoTiempos, objet
       const diasTxt = `${Math.floor(dias)} ${Math.floor(dias) === 1 ? 'día hábil' : 'días hábiles'}`
       const cierraAhora = x.accion === 'CIERRE_AUTOMATICO'
       const avisoCierre = cierraAhora
-        ? 'El ticket se cerró automáticamente por falta de respuesta. Si aún lo necesitas, puedes reabrirlo desde TIN-FLOW.'
+        ? 'El ticket se cerró automáticamente por falta de respuesta. Si aún lo necesitas, puedes reabrirlo desde TIN-TICKETS.'
         : cierre ? `Si no hay respuesta, el ticket se cerrará automáticamente al completar ${cierre.dias_habiles} días hábiles en espera.` : null
       return d === 'ESPERA_USUARIO'
         ? {
@@ -489,6 +490,7 @@ async function ejecutarDisparo(ctx: Ctx, t: TicketCron, dsp: Disparo, codigo: st
       // Al usuario no se le muestran los datos internos de TIN
       const filas = aud === 'tin' ? dsp.filas : dsp.filas.filter(([k]) => k !== 'Tiempo que queda')
       await sendEmail({
+        remitente: MARCA_TICKETS,
         to,
         subject: asuntoTicket(codigo, t.asunto, dsp.titulo),
         html: templateRecordatorioTicket({
@@ -569,8 +571,9 @@ async function enviarResumenDiario(
     if (!(await reservar(ctx, clave, null, regla, emails.length ? emails : ids))) return
     if (usaCorreo(regla) && emails.length) {
       await sendEmail({
+        remitente: MARCA_TICKETS,
         to: emails,
-        subject: `TIN-FLOW | Resumen diario de tickets · ${lista.length} abiertos`,
+        subject: `${MARCA_TICKETS} | Resumen diario de tickets · ${lista.length} abiertos`,
         html: templateResumenDiarioTickets({ nombre, fecha: fechaTxt, tickets: lista, conResponsable, enlaceBandeja: bandeja }),
       }).catch(err => console.error('[cron tickets] resumen diario:', err))
     }

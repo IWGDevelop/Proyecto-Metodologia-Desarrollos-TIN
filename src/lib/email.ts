@@ -31,6 +31,7 @@ function buildRawMessage(
   subject: string,
   html: string,
   requerimientoId?: string,
+  remitente = 'TIN-FLOW',
 ): string {
   const recipients = Array.isArray(to) ? to.join(', ') : to
   const from = process.env.GMAIL_FROM ?? 'no-reply@iwglogistics.com'
@@ -38,7 +39,7 @@ function buildRawMessage(
   const threadId = requerimientoId ? threadMessageId(requerimientoId) : undefined
 
   const headers = [
-    `From: TIN-FLOW <${from}>`,
+    `From: ${remitente} <${from}>`,
     `To: ${recipients}`,
     `Subject: ${encodeSubject(subject)}`,
     `Message-ID: ${msgId}`,
@@ -57,14 +58,16 @@ export interface SendEmailOptions {
   subject: string
   html: string
   requerimientoId?: string
+  /** Nombre visible del remitente (por defecto TIN-FLOW) */
+  remitente?: string
 }
 
-export async function sendEmail({ to, subject, html, requerimientoId }: SendEmailOptions): Promise<void> {
+export async function sendEmail({ to, subject, html, requerimientoId, remitente }: SendEmailOptions): Promise<void> {
   const auth = getAuth()
   const gmail = google.gmail({ version: 'v1', auth })
 
   await gmail.users.messages.send({
     userId: 'me',
-    requestBody: { raw: buildRawMessage(to, subject, html, requerimientoId) },
+    requestBody: { raw: buildRawMessage(to, subject, html, requerimientoId, remitente) },
   })
 }
